@@ -6,7 +6,7 @@
  const workspaceStore = window.CreoWorkspaceStore || window.VaultStorage;
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const icon=name=>window.UIIcons?.icon(name)||'';
- const initial={...P.defaults,mode:'clean',compression:'custom',acceleration:'auto',country:'',metadataTitle:'',metadataTopic:'',metadataLanguage:'',metadataTags:{},nameTag:'',formats:['9:16','1:1'],scale:'crop',previewFormat:'',crf:28,preset:'ultrafast',threads:0,noise:false,bitrateEnabled:false,bitrate:12000,tailmix:true,intro:false,musicMix:true,musicNormalize:false,tailNoMusic:false,videoVolume:100,tailSeconds:60,fade:1.5,copies:1,uniqueNoise:5,hue:2,saturation:1.02,contrast:1.03,brightness:0,speed:2,flip:true,metadata:true,jpeg:95,zoom:2,rotate:1.5,blur:1,pitch:15,_speedVersion:2};
+ const initial={...P.defaults,mode:'clean',compression:'custom',acceleration:'auto',country:'',metadataTitle:'',metadataTopic:'',metadataLanguage:'',metadataTags:{},nameTag:'',formats:['9:16','1:1'],scale:'crop',previewFormat:'',crf:28,preset:'ultrafast',threads:0,noise:false,bitrateEnabled:false,bitrate:12000,tailmix:true,intro:false,introSeconds:0,musicMix:true,musicNormalize:false,tailNoMusic:false,videoVolume:100,tailSeconds:60,fade:1.5,copies:1,uniqueNoise:5,hue:2,saturation:1.02,contrast:1.03,brightness:0,speed:2,flip:true,metadata:true,jpeg:95,zoom:2,rotate:1.5,blur:1,pitch:15,_speedVersion:2};
  const formatLabels={'9:16':'Вертикаль','1:1':'Квадрат','16:9':'Широкий','4:5':'Лента','4:3':'Классика'};
  const scaleLabels={crop:'обрезка краёв',letterbox:'поля',stretch:'растяжение'};
  const statusLabels={queued:'В очереди',running:'В работе',completed:'Готово',failed:'Ошибка',cancelled:'Остановлена',interrupted:'Прервана'};
@@ -191,7 +191,7 @@
   $('cm-quality').innerHTML=select('compression','Профиль сжатия',Object.entries(P.compression).map(([v,p])=>[v,p.label]))+(profile.args?`<p class="hint">${esc(profile.detail)}. По пресету ${esc(profile.source)}. Кодирует процессор, поэтому медленнее GPU. CRF, битрейт и GPU-кодировщик в этом профиле не используются.</p>`:number('crf','Качество CRF / QP · меньше = лучше',0,51)+select('preset','Скорость CPU-кодирования',['ultrafast','superfast','veryfast','faster','fast','medium','slow'].map(v=>[v,v])))+number('threads','Потоков процессора (0 = авто)',0,32);
   for(const id of ['cm-bitrate-row','cm-bitrate-field'])$(id).hidden=s.mode==='unique'||!!profile.args;
   $('cm-formats').innerHTML=Object.entries(formatLabels).map(([key,label])=>{const [w,h]=P.formats[key]||[];return `<label class="cm-format"><input type="checkbox" data-format="${key}" ${s.formats.includes(key)?'checked':''}><span class="cm-ratio" data-ratio="${key}" aria-hidden="true"></span><strong>${key}</strong><small>${label}</small><em class="cm-format-dim">${w}×${h}</em></label>`;}).join('');
-  $('cm-preview-format').value=s.previewFormat||'';if($('cm-scale'))$('cm-scale').value=s.scale;syncScaleUI();$('cm-noise').checked=s.noise;$('cm-bitrate-enabled').checked=s.bitrateEnabled;$('cm-bitrate').value=s.bitrate;$('cm-tailmix').checked=s.tailmix;if($('cm-intro'))$('cm-intro').checked=!!s.intro;$('cm-music-mix').checked=s.musicMix!==false;$('cm-music-normalize').checked=!!s.musicNormalize;if($('cm-tail-no-music'))$('cm-tail-no-music').checked=!!s.tailNoMusic;syncVideoVolume();$('cm-tail-seconds').value=s.tailSeconds;$('cm-fade').value=s.fade;
+  $('cm-preview-format').value=s.previewFormat||'';if($('cm-scale'))$('cm-scale').value=s.scale;syncScaleUI();$('cm-noise').checked=s.noise;$('cm-bitrate-enabled').checked=s.bitrateEnabled;$('cm-bitrate').value=s.bitrate;$('cm-tailmix').checked=s.tailmix;if($('cm-intro'))$('cm-intro').checked=!!s.intro;syncIntroDuration();$('cm-music-mix').checked=s.musicMix!==false;$('cm-music-normalize').checked=!!s.musicNormalize;if($('cm-tail-no-music'))$('cm-tail-no-music').checked=!!s.tailNoMusic;syncVideoVolume();$('cm-tail-seconds').value=s.tailSeconds;$('cm-fade').value=s.fade;
   $('cm-unique-fields').innerHTML=[['uniqueNoise','Шум',0,15,1],['hue','Оттенок ±',0,10,.1],['saturation','Насыщенность',.95,1.1,.01],['contrast','Контраст',.95,1.1,.01],['brightness','Яркость',-.1,.1,.01],['speed','Скорость ± %',0,5,1],['jpeg','Качество JPEG',80,100,1],['zoom','Зум до %',0,5,.1],['rotate','Поворот ± °',0,5,.1],['blur','Размытие / резкость',0,5,.1],['pitch','Тон аудио ± %',0,30,1]].map(args=>number(...args)).join('');
   $('cm-copy-value').textContent=s.copies;syncCopyPills();$('cm-flip').checked=s.flip;$('cm-metadata').checked=s.metadata;$('cm-acceleration').value=s.acceleration||'auto';$('cm-name-tag').value=s.nameTag||'';
   $('cm-country').value=s.country;$('cm-metadata-title').value=s.metadataTitle;$('cm-meta-status').textContent='';metadataFields();
@@ -201,6 +201,7 @@
   description.textContent=p?.description||'';description.hidden=workspace.settings.mode!=='unique'||!p;
   document.querySelectorAll('[data-cm-profile]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cmProfile===p?.id)));}
  function updateTailFields(){const s=workspace.settings,unique=s.mode==='unique',off=unique||!s.tailmix,musicOn=s.musicMix!==false;
+  if($('cm-intro-duration-control'))$('cm-intro-duration-control').hidden=unique||!s.intro;
   for(const id of ['cm-tail-seconds','cm-fade'])$(id).disabled=off;$('cm-tail-fields').classList.toggle('is-off',off);
   if($('cm-tail-duration-control'))$('cm-tail-duration-control').hidden=off;
   syncTailPills();
@@ -210,7 +211,7 @@
   const n=k=>workspace[k].length,seconds=s.tailSeconds;
   const length=seconds%60===0?seconds/60+' мин':seconds+' с';
   const parts=[];
-  if(!unique&&s.intro)parts.push(n('intros')?'Вставка в начале: '+n('intros'):'Вставка: 0');
+  if(!unique&&s.intro)parts.push(n('intros')?'Вставка в начале: '+n('intros')+(s.introSeconds>0?' · '+introLabel(s.introSeconds):''):'Вставка: 0');
   if(!unique)parts.push(s.tailmix?(n('tails')?'Хвосты '+length:'Хвосты: 0'):'Без хвостов');
   parts.push(musicOn?(off?'Только аудио: '+n('music'):'Музыка: '+n('music')):'Аудио выкл.');
   if(quietTail&&musicOn)parts.push('хвосты без музыки');else if(!unique&&s.tailmix&&musicOn&&n('tailMusic'))parts.push('для хвостов: '+n('tailMusic'));
@@ -604,7 +605,7 @@
   $('cm-run-reason').classList.toggle('is-blocked',!!reason&&!!sel.length);
   updateNameExample();updateTailFields();presetState();updatePlanIfOpen(p);}
  function renderPlan(p=plan()){const s=workspace.settings,preset=matchedPreset(),hasMusic=s.musicMix!==false&&workspace.music.length>0;
-  $('cm-plan-totals').innerHTML=`<strong>${plural(p.total,'файл','файла','файлов')}</strong> · ${s.mode==='clean'?'Clean3: '+esc(p.formats.join(', '))+' · '+scaleLabels[s.scale]+(s.intro?' · вставка в начале':'')+(s.tailmix?' · хвосты '+s.tailSeconds+' с'+(hasMusic&&s.tailNoMusic?' без музыки':''):hasMusic?' · только аудио':' · без хвостов'):'уникализация: '+plural(p.copies,'копия','копии','копий')+(hasMusic?' · только аудио':'')}${preset?' · пресет «'+esc(preset.name)+'»':''}${p.seconds?' · видео суммарно ≈ '+Math.round(p.seconds/60*10)/10+' мин':''}`;
+  $('cm-plan-totals').innerHTML=`<strong>${plural(p.total,'файл','файла','файлов')}</strong> · ${s.mode==='clean'?'Clean3: '+esc(p.formats.join(', '))+' · '+scaleLabels[s.scale]+(s.intro?' · вставка в начале'+(s.introSeconds>0?' '+introLabel(s.introSeconds):''):'')+(s.tailmix?' · хвосты '+s.tailSeconds+' с'+(hasMusic&&s.tailNoMusic?' без музыки':''):hasMusic?' · только аудио':' · без хвостов'):'уникализация: '+plural(p.copies,'копия','копии','копий')+(hasMusic?' · только аудио':'')}${preset?' · пресет «'+esc(preset.name)+'»':''}${p.seconds?' · видео суммарно ≈ '+Math.round(p.seconds/60*10)/10+' мин':''}`;
   $('cm-plan-warnings').innerHTML=p.warnings.map(w=>`<li class="is-${w.level}">${esc(w.text)}</li>`).join('');
   $('cm-plan-list').innerHTML=p.items.map(i=>`<details class="cm-plan-item${i.skipped?' is-skipped':''}" ${p.items.length<=4&&!i.skipped?'open':''}><summary><span>${esc(i.name)}</span><small>${i.skipped?esc(i.skipped):plural(i.outputs.length,'файл','файла','файлов')+(i.length&&!i.image?' · '+time(i.length):'')}</small></summary>${i.outputs.length?'<ul>'+i.outputs.map(n=>'<li><code>'+esc(n)+'</code></li>').join('')+'</ul>':''}</details>`).join('')||'<p class="hint">Отметьте исходники слева.</p>';
   const reason=runBlockers(p);$('cm-plan-run').disabled=!!reason;$('cm-plan-run').textContent=busy?'В очередь':s.mode==='unique'?'Создать варианты':'Создать видео';}
@@ -799,6 +800,17 @@
   checkpoint('заполнение кадра','scale');workspace.settings.scale=s;
   syncScaleUI();save();updateEstimate();updateCaptions();updateCropGuide();schedulePreview();
  });
+ function introLabel(v){return String(v).replace('.',',')+' с';}
+ function syncIntroDuration(){const v=Number(workspace.settings.introSeconds)||0;
+  $('cm-intro-seconds').value=v;$('cm-intro-duration-val').textContent=v>0?introLabel(v):'целиком';
+  document.querySelectorAll('[data-quick-intro]').forEach(b=>{const hit=Number(b.dataset.quickIntro)===v;b.classList.toggle('active',hit);b.setAttribute('aria-pressed',String(hit));});}
+ function setIntroDuration(value){const raw=Number(value);if(!Number.isFinite(raw))return;
+  const v=raw<=0?0:Math.round(Math.max(1,Math.min(600,raw))*10)/10;
+  if(workspace.settings.introSeconds!==v){checkpoint('длина вставки','setting:introSeconds');workspace.settings.introSeconds=v;}
+  syncIntroDuration();updateTailFields();save();updateEstimate();presetState();}
+ on('cm-intro-seconds','input',e=>e.target.setCustomValidity(Number(e.target.value)>0&&Number(e.target.value)<1?'Укажите 0 (целиком) или от 1 до 600 секунд.':''));
+ on('cm-intro-seconds','change',e=>{if(!e.target.checkValidity()){e.target.reportValidity();return;}setIntroDuration(e.target.value);});
+ on('cm-intro-duration-control','click',e=>{const b=e.target.closest('[data-quick-intro]');if(b){const i=$('cm-intro-seconds');i.setCustomValidity('');setIntroDuration(b.dataset.quickIntro);}});
  function setTailDuration(sec){
   if(workspace.settings.tailSeconds===sec)return;
   checkpoint('длительность хвостов','tailSeconds');workspace.settings.tailSeconds=sec;
