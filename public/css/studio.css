@@ -966,21 +966,57 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-of
 /* ---------- «С музыкой» fits the window ---------- */
 .cm-player-modal[open] { max-height: calc(100vh - 40px); overflow: auto; }
 .cm-player-box video { max-height: calc(100vh - 200px); display: block; margin: 0 auto; }
-.cm-player-modal:has(.cm-mix-panel) .cm-player-box video { max-height: max(220px, calc(100vh - 360px)); }
-.cm-player-modal:has(.cm-mix-panel) .cm-player-box { background: var(--media-bg); border-radius: var(--r); }
-.cm-mix-panel { max-height: 150px; overflow-y: auto; margin: 10px 0 6px; }
+/* With music: the mixer sits beside the picture, so every track is visible without scrolling */
+.cm-player-modal[open]:has(.cm-mix-panel) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-areas: "head head" "video mix" "meta meta";
+  column-gap: 16px;
+  width: min(1060px, calc(100vw - 24px));
+}
+.cm-player-modal:has(.cm-mix-panel) .dialog-heading { grid-area: head; }
+.cm-player-modal:has(.cm-mix-panel) .cm-player-box { grid-area: video; display: grid; place-items: center; min-height: 0; background: var(--media-bg); border-radius: var(--r); }
+.cm-player-modal:has(.cm-mix-panel) .cm-player-box video { max-height: max(240px, calc(100vh - 220px)); }
+.cm-player-modal:has(.cm-mix-panel) #cm-player-meta { grid-area: meta; margin-top: 10px; }
+.cm-player-modal .cm-mix-panel {
+  grid-area: mix;
+  align-self: start;
+  align-content: start;
+  gap: 4px;
+  margin: 0;
+  max-height: max(240px, calc(100vh - 220px));
+  overflow-y: auto;
+}
+.cm-player-modal .cm-mix-row {
+  grid-template-columns: minmax(0, 1fr) 56px auto;
+  grid-template-areas: "name name name" "range num pct";
+  row-gap: 2px;
+  column-gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.cm-player-modal .cm-mix-row:last-child { border-bottom: 0; }
+.cm-player-modal .cm-mix-row .cm-mix-name { grid-area: name; font-size: 12.5px; }
+.cm-player-modal .cm-mix-row input[type=range] { grid-area: range; }
+.cm-player-modal .cm-mix-row input[type=number] { grid-area: num; width: 56px; }
+.cm-player-modal .cm-mix-row .hint { grid-area: pct; }
+.cm-mix-head { margin: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 #cm-player-meta { font-size: 12px; }
 
-/* ---------- Toasts: bottom centre, clear of the side panels' buttons ---------- */
+/* ---------- Toasts: top centre over the viewer picture, never over buttons ---------- */
 .cm-toast-container {
-  left: 50%;
+  top: calc(var(--titlebar-h) + 50px);
+  bottom: auto;
+  left: calc(50% - 6px);
   right: auto;
-  bottom: calc(var(--statusbar-h) + 12px);
   transform: translateX(-50%);
+  flex-direction: column;
   align-items: center;
   width: max-content;
-  max-width: min(480px, calc(100vw - 32px));
+  max-width: min(440px, calc(100vw - 32px));
 }
+.cm-toast { animation-name: cm-toast-drop; }
+@keyframes cm-toast-drop { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 .cm-toast { font-size: 12.5px; }
 
 /* ---------- Results ---------- */
@@ -1015,8 +1051,9 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-of
   .cm-preview-caption .cm-inline select { font-size: 12px; }
   .cm-quick-tip { display: none; }
   #cm-play-mix kbd { display: none; }
-  .cm-format small, .cm-format-dim { display: none; }
-  #creo-view .cm-format { min-height: 46px; }
+  .cm-format small { display: none; }
+  #creo-view .cm-format { min-height: 38px; }
+  #creo-view .cm-format strong { align-self: center; }
   .cm-tail-pills .cm-copy-pill, .cm-copy-pills .cm-copy-pill { white-space: nowrap; padding-inline: 2px; }
 }
 
@@ -1083,3 +1120,58 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-of
 /* The viewer stays dark in both themes, so its caption uses fixed light text */
 .cm-pane figcaption { color: #a9a9b0; }
 .cm-pane-result figcaption { color: #d0d0d6; }
+
+/* Confirmation dialog in the app's own style */
+.cm-confirm-modal[open] { width: min(420px, calc(100vw - 32px)); padding: 20px 20px 16px; }
+.cm-confirm-modal h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--text); }
+.cm-confirm-modal p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-2); white-space: pre-line; }
+.cm-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.button.danger:hover:not(:disabled) { filter: brightness(1.08); }
+
+/* Format tiles: 3 + 2 roomy cards (icon, ratio, name); the pixel size is in the tooltip and the viewer caption */
+#creo-view .cm-formats { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+#creo-view .cm-format {
+  grid-column: span 2;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  justify-items: start;
+  column-gap: 8px;
+  row-gap: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  text-align: left;
+}
+#creo-view .cm-format:nth-child(-n+2) { grid-column: span 3; }
+#creo-view .cm-format .cm-ratio { grid-row: 1 / span 2; justify-self: center; margin: 0; height: 18px; }
+#creo-view .cm-format strong { line-height: 1.2; }
+#creo-view .cm-format small { line-height: 1.25; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#creo-view .cm-format:has(input:checked) small { color: var(--text-2); }
+#creo-view .cm-format .cm-format-dim { display: none; }
+
+/* Preset description: plain explanatory text, not an alert */
+#cm-profile-description { padding: 0; border: 0; background: transparent; color: var(--muted); line-height: 1.45; }
+
+/* Decimal fields (comma) look and align like the number fields they replace */
+#creo-view input[data-decimal] { text-align: right; font-variant-numeric: tabular-nums; }
+#creo-view .cm-setting-row:has(input[data-decimal]) { grid-template-columns: minmax(0, 1fr) minmax(74px, 30%); }
+#creo-view .cm-adv-page .cm-setting-row:has(input[data-decimal]) { grid-template-columns: minmax(0, 1fr) minmax(160px, 260px); }
+#creo-view .cm-adv-page .cm-setting-row > input[data-decimal] { justify-self: end; width: 112px; }
+
+/* Export: one-line job title, full text in the tooltip */
+.cm-job-heading h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Narrow windows: the viewer toolbar stays on one line */
+@media (max-width: 1240px) {
+  #creo-view .cm-preview-caption .cm-inline { font-size: 0; gap: 0; }
+  #creo-view .cm-preview-caption .cm-inline select { font-size: 12px; }
+  .cm-quick-montage kbd { display: none; }
+  .cm-count-prefix { display: none; }
+}
+
+/* Media list: when the remove button appears, the name makes room for it (ellipsis before the ×) */
+.cm-file:hover .cm-file-select, .cm-file:has(.cm-file-remove:focus-visible) .cm-file-select { padding-right: 26px; }
+.cm-file:hover .cm-file-flag { visibility: hidden; }
+.cm-trim-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; z-index: 3; }

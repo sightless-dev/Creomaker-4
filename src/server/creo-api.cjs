@@ -145,7 +145,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   headers['Content-Length']=Math.max(0,end-start+1);res.writeHead(status,headers);if(req.method==='HEAD')return res.end();await pipeline(fs.createReadStream(file,{start,end}),res);
  }
  function startJob(job,request,folder){
-   const ctrl=new AbortController();active={id:job.id,ctrl};job.status='running';job.label='Подготовка';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
+   const ctrl=new AbortController();active={id:job.id,ctrl};job.status='running';job.label='Запуск';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
    engine.process(request,resolveMedia,folder,{signal:ctrl.signal,reportDir:stateDir(job),onUpdate:u=>{job.progress=Math.max(job.progress,u.progress);if(u.total)job.total=u.total;const completedFile=u.outputs.length>job.outputs.length;const checkChanged=u.outputs.some(output=>verifiedStates.get(output.name)!==output.verification?.status);for(const output of u.outputs)verifiedStates.set(output.name,output.verification?.status);job.outputs=u.outputs;if(completedFile||checkChanged)persistJob(structuredClone(job)).catch(e=>{job.error='Не удалось записать историю: '+e.message;ctrl.abort();});job.label=u.label;if(lastLog!==u.label){job.logs.push({time:new Date().toISOString(),text:u.label});job.logs=job.logs.slice(-250);lastLog=u.label;}if(Date.now()-last>300){last=Date.now();broadcast(job);}}})
    .then(outputs=>{job.outputs=outputs;job.status='completed';job.progress=1;const warnings=outputs.filter(output=>['warning','unavailable'].includes(output.verification?.status)).length;job.label=warnings?'Файлы сохранены. Проверка с замечаниями · '+warnings:'Готово. Все файлы сохранены локально.';})
    .catch(e=>{job.status=ctrl.signal.aborted&&!job.error?'cancelled':'failed';job.error=job.error||e.message;job.label=job.status==='cancelled'?'Остановлено. Завершённые файлы сохранены.':'Обработка завершилась с ошибкой. Готовые файлы сохранены.';job.logs.push({time:new Date().toISOString(),text:job.label});})
@@ -340,7 +340,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
        suffix++;
        id=`${baseId}_${suffix}`;
      }
-     const job={id,status:'running',progress:0,label:'Подготовка',logs:[],outputs:[],createdAt:new Date().toISOString(),mode:s.mode,total:ids.length*(s.mode==='clean'?s.formats.length:s.copies),
+     const job={id,status:'running',progress:0,label:'Запуск',logs:[],outputs:[],createdAt:new Date().toISOString(),mode:s.mode,total:ids.length*(s.mode==='clean'?s.formats.length:s.copies),
       sources:resolvedInputs.map(m=>({id:m.id,name:m.name})),summary:{mode:s.mode,formats:s.mode==='clean'?s.formats:[],copies:s.mode==='unique'?s.copies:0,scale:s.scale,tailmix:s.mode==='clean'&&s.tailmix,intro:s.mode==='clean'&&s.intro,music:Boolean(s.musicMix&&request.music?.length),nameTag:s.nameTag,preset:request.presetName||''}};
      if(note)job.logs.push({time:new Date().toISOString(),text:note});
      const folder=path.resolve(root,id);job.outputDir=folder;

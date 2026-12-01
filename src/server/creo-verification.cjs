@@ -195,6 +195,9 @@ async function inspect(engine, file, signal) {
 function compare(source, output, { requireSignals = true, requireAudio = requireSignals, metadataEnabled = true, mainDuration, tailSeconds = 0 } = {}) {
   const checks = [];
   const add = (id, label, state, message) => checks.push({ id, label, state, message });
+  // Without uniqueness («Подготовка» with no tails) the picture and sound are not meant to differ from the source:
+  // an unchanged fingerprint, spectrum or level is expected there and is not reported as a warning.
+  const optional = (state, message) => !requireSignals && state === 'same' ? ['na', message + ' · уникализация не запрашивалась'] : [state, message];
   add('sha256', 'SHA-256 файла', source.sha256 !== output.sha256 ? 'changed' : 'same', source.sha256 !== output.sha256 ? 'Разные байты файла' : 'Файлы побайтно совпадают');
   const keys = [...new Set([...source.metadataKeys, ...output.metadataKeys])].filter(k => source.tags[k] !== output.tags[k]);
   add('metadata', 'Метаданные', !metadataEnabled ? 'na' : keys.length ? 'changed' : 'same', !metadataEnabled ? 'Перезапись выключена' : keys.length ? 'Изменены поля ' + keys.join(', ') : 'Описательные теги совпадают');
@@ -205,7 +208,7 @@ function compare(source, output, { requireSignals = true, requireAudio = require
     edgeDistance += a.edges.reduce((sum, v, j) => sum + Math.abs(v - b.edges[j]), 0) / source.frames.length;
   }
   const visualChanged = colorDistance >= 2;
-  add('video', 'Видеоотпечаток', visualChanged ? 'changed' : 'same', 'Разница цветовых блоков ' + round(colorDistance) + ' / 255');
+  add('video', 'Видеоотпечаток', ...optional(visualChanged ? 'changed' : 'same', 'Разница цветовых блоков ' + round(colorDistance) + ' / 255'));
   const spatiallyReadable = source.frames.some(f => f.edgeSum > 1) && output.frames.some(f => f.edgeSum > 1);
   const aspectChanged = Math.abs(source.width / source.height - output.width / output.height) > .01;
   add('composition', 'Композиция кадра', !requireSignals ? 'na' : aspectChanged || edgeDistance >= .035 ? 'changed' : !spatiallyReadable ? 'unavailable' : 'same', !requireSignals ? 'Преобразование не запрошено' : aspectChanged ? 'Изменены пропорции кадра' : !spatiallyReadable ? 'Однородные кадры — недостаточно деталей' : 'Разница пространственных границ ' + round(edgeDistance));
@@ -223,8 +226,8 @@ function compare(source, output, { requireSignals = true, requireAudio = require
     const centroid = Math.abs(a.centroidHz - b.centroidHz) / Math.max(1, a.centroidHz);
     const sufficient = a.windows > 0 && b.windows > 0;
     add('audio', 'Аудиоотпечаток', !sufficient ? 'unavailable' : a.fingerprint !== b.fingerprint ? 'changed' : 'same', sufficient ? 'Отпечаток полос и спектрального центра' : 'Фрагмент слишком короткий для спектрального анализа');
-    add('spectrum', 'Спектр звука', !sufficient ? 'unavailable' : spectrum >= .01 || centroid >= .01 ? 'changed' : 'same', sufficient ? round(a.centroidHz) + ' → ' + round(b.centroidHz) + ' Гц · разница полос ' + round(spectrum) : 'Фрагмент слишком короткий для спектрального анализа');
-    add('amplitude', 'Амплитуда звука', Math.max(Math.abs(a.rmsDb - b.rmsDb), Math.abs(a.peakDb - b.peakDb)) >= .25 ? 'changed' : 'same', 'RMS ' + a.rmsDb + ' → ' + b.rmsDb + ' dBFS · пик ' + a.peakDb + ' → ' + b.peakDb + ' dBFS');
+    add('spectrum', 'Спектр звука', ...optional(!sufficient ? 'unavailable' : spectrum >= .01 || centroid >= .01 ? 'changed' : 'same', sufficient ? round(a.centroidHz) + ' → ' + round(b.centroidHz) + ' Гц · разница полос ' + round(spectrum) : 'Фрагмент слишком короткий для спектрального анализа'));
+    add('amplitude', 'Амплитуда звука', ...optional(Math.max(Math.abs(a.rmsDb - b.rmsDb), Math.abs(a.peakDb - b.peakDb)) >= .25 ? 'changed' : 'same', 'RMS ' + a.rmsDb + ' → ' + b.rmsDb + ' dBFS · пик ' + a.peakDb + ' → ' + b.peakDb + ' dBFS'));
   }
   if (tailSeconds) {
     const observed = output.duration - mainDuration;

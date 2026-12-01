@@ -103,7 +103,7 @@
     </div>
     <p id="cm-image-note" class="cm-note" hidden></p>
     <div class="cm-scrub" id="cm-scrub">
-     <div class="cm-timeline-wrap"><img id="cm-timeline" alt="" hidden><div id="cm-trim-range" class="cm-trim-range" aria-hidden="true"><span class="cm-trim-handle is-in" data-trim="start" title="Перетащите, чтобы сдвинуть начало"></span><span class="cm-trim-handle is-out" data-trim="end" title="Перетащите, чтобы сдвинуть конец"></span></div><div id="cm-playhead" class="cm-playhead" aria-hidden="true"></div></div>
+     <div class="cm-timeline-wrap"><img id="cm-timeline" alt="" hidden><div id="cm-trim-range" class="cm-trim-range"><span class="cm-trim-handle is-in" data-trim="start" role="slider" tabindex="0" aria-label="Начало фрагмента" aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End" title="Начало фрагмента · перетащите или стрелки"></span><span class="cm-trim-handle is-out" data-trim="end" role="slider" tabindex="0" aria-label="Конец фрагмента" aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End" title="Конец фрагмента · перетащите или стрелки"></span></div><div id="cm-playhead" class="cm-playhead" aria-hidden="true"></div></div>
      <div class="cm-transport">
       <button type="button" id="cm-play" class="icon-button cm-play-btn" aria-label="Воспроизвести" aria-keyshortcuts="Space" title="Воспроизвести · Пробел"><span data-icon="play"></span></button>
       <button type="button" id="cm-frame-prev" class="icon-button" aria-label="Кадр назад" data-tooltip="Кадр назад · ,"><span data-icon="chevron"></span></button>
@@ -120,8 +120,8 @@
      </div>
      <p id="cm-mode-note" class="cm-note cm-mode-note" hidden></p>
     </div>
-    <details id="cm-edit-controls" class="cm-disclosure cm-edit-options"><summary><span data-icon="sliders"></span>Обрезка и размытие · точные числа и пакет</summary>
-     <div class="cm-trim-row"><label>Начало, с<input id="cm-start" type="number" min="0" step="0.01" value="0"></label><button type="button" id="cm-use-start" class="button small quiet" aria-keyshortcuts="I" data-tooltip="Начало в позиции · I">Начало здесь</button><label>Конец, с<input id="cm-end" type="number" min="0.05" step="0.01" value="1"></label><button type="button" id="cm-use-end" class="button small quiet" aria-keyshortcuts="O" data-tooltip="Конец в позиции · O">Конец здесь</button><span id="cm-trim-length" class="hint"></span></div>
+    <details id="cm-edit-controls" class="cm-disclosure cm-edit-options"><summary><span data-icon="sliders"></span>Обрезка и размытие · точные значения и пакет</summary>
+     <div class="cm-trim-row"><label>Начало, с<input id="cm-start" type="number" min="0" step="0.01" value="0"></label><label>Конец, с<input id="cm-end" type="number" min="0.05" step="0.01" value="1"></label><span id="cm-trim-length" class="hint"></span></div>
      <div class="cm-zone-row"><label>Сила размытия<input id="cm-strength" type="number" min="4" max="40" value="18"></label><span id="cm-zone-count" class="hint">0 зон</span><button type="button" id="cm-clear-blur" class="button small quiet"><span data-icon="clear"></span>Убрать размытие</button></div>
      <div class="cm-edit-actions"><button type="button" id="cm-reset-edit" class="button small quiet"><span data-icon="restore"></span>Сбросить монтаж</button><button type="button" id="cm-copy-edit" class="button small" aria-expanded="false" aria-controls="cm-copy-panel"><span data-icon="copy"></span>Применить к пакету…</button></div>
      <div id="cm-copy-panel" class="cm-copy-panel" role="group" aria-labelledby="cm-copy-title" hidden>
@@ -353,7 +353,7 @@
     <progress id="cm-progress" max="100" value="0" aria-label="Ход выбранной задачи"></progress>
     <p id="cm-job-error" class="cm-job-error" role="alert" hidden></p>
     <div id="cm-results" class="cm-results"></div>
-    <details class="cm-log-details cm-disclosure"><summary><span data-icon="code"></span>Подробности задачи и журнал FFmpeg</summary><div class="button-row"><button type="button" id="cm-copy-path" class="icon-button" aria-label="Копировать путь папки результатов" title="Копировать путь папки"><span data-icon="copy"></span></button><button type="button" id="cm-reuse-job" class="button small quiet" disabled><span data-icon="sliders"></span>Взять настройки</button><button type="button" id="cm-retry-job" class="button small quiet" disabled><span data-icon="repeat"></span>Повторить</button></div><p id="cm-output-path" class="cm-path"></p><pre id="cm-log"></pre></details>
+    <details class="cm-log-details cm-disclosure"><summary><span data-icon="code"></span>Подробности задачи и журнал FFmpeg</summary><div class="button-row"><button type="button" id="cm-copy-path" class="button small quiet" title="Копировать путь папки результатов"><span data-icon="copy"></span>Копировать путь</button><button type="button" id="cm-reuse-job" class="button small quiet" disabled><span data-icon="sliders"></span>Взять настройки</button><button type="button" id="cm-retry-job" class="button small quiet" disabled><span data-icon="repeat"></span>Повторить</button></div><p id="cm-output-path" class="cm-path"></p><pre id="cm-log"></pre></details>
    </div>
   </div>
  </section>
@@ -370,7 +370,6 @@
   <div class="dialog-heading"><h2 id="cm-advanced-title">Дополнительные настройки</h2><button type="button" id="cm-advanced-close" class="icon-button" aria-label="Закрыть настройки"><span data-icon="close"></span></button></div>
   <div class="cm-adv-layout">
    <nav class="cm-adv-nav" role="tablist" aria-orientation="vertical" aria-label="Разделы настроек">
-    <button type="button" role="tab" data-adv-tab="cm-clean-extra"><span data-icon="expand"></span>Кадр и хвосты</button>
     <button type="button" role="tab" data-adv-tab="cm-naming"><span data-icon="tag"></span>Имена файлов</button>
     <button type="button" role="tab" data-adv-tab="cm-verify-page"><span data-icon="check"></span>Изменения и проверка</button>
     <button type="button" role="tab" data-adv-tab="cm-meta-page"><span data-icon="globe"></span>Метаданные и регион</button>
@@ -378,17 +377,17 @@
     <button type="button" role="tab" data-adv-tab="cm-quality-page"><span data-icon="chart"></span>Качество и нагрузка</button>
    </nav>
    <div class="cm-adv-pages">
-    <section class="cm-adv-page" id="cm-clean-extra" role="tabpanel" aria-labelledby="cm-adv-h-frame"><h3 id="cm-adv-h-frame">Кадр и хвосты</h3>
-     <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="grain"></span><span>Лёгкий шум</span></span><input id="cm-noise" type="checkbox" checked></label>
-     <div class="cm-fields" id="cm-tail-fields"><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="fade"></span><span>Затухание хвостов, с</span></span><input id="cm-fade" type="number" min="0" max="8" step="0.1" value="1.5"></label></div>
-     <p class="hint">Длительность хвостов задаётся в панели «Параметры», под переключателем «Добавить видеохвосты».</p>
-    </section>
     <section class="cm-adv-page" id="cm-naming" role="tabpanel" aria-labelledby="cm-adv-h-names" hidden><h3 id="cm-adv-h-names">Имена файлов</h3><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="tag"></span><span>Метка в имени</span></span><input id="cm-name-tag" type="text" maxlength="32" placeholder="Например, PT_v2" autocomplete="off"></label><p class="hint">Пример: <code id="cm-name-example"></code></p><p class="hint">Каждая задача пишет в свою папку, поэтому прошлые результаты не перезаписываются.</p></section>
     <section class="cm-adv-page cm-verification-settings" id="cm-verify-page" role="tabpanel" aria-labelledby="cm-adv-h-verify" hidden><h3 id="cm-adv-h-verify">Изменения и проверка</h3>
      <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="waveform"></span><span>Изменять изображение и звук</span></span><input id="cm-signal-change" type="checkbox" data-cm-setting="signalChange" checked></label>
      <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="tasks"></span><span>Проверять каждый результат</span></span><input id="cm-verify-results" type="checkbox" data-cm-setting="verifyResults" checked></label>
      <div id="cm-verification-fields" class="cm-fields"></div>
      <p class="hint">Для уникализации и хвостов. Авто FPS выбирает другую частоту. Отчёт сравнивает SHA-256, теги, кадры, спектр и уровни звука по выборкам.</p>
+     <div id="cm-clean-extra"><h4 class="cm-adv-sub">Кадр и хвосты в «Подготовке»</h4>
+      <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="grain"></span><span>Лёгкий шум</span></span><input id="cm-noise" type="checkbox" checked></label>
+      <div class="cm-fields" id="cm-tail-fields"><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="fade"></span><span>Затухание хвостов, с</span></span><input id="cm-fade" type="number" min="0" max="8" step="0.1" value="1.5"></label></div>
+      <p class="hint">Длительность хвостов задаётся в панели «Параметры».</p>
+     </div>
     </section>
     <section class="cm-adv-page cm-metadata-settings" id="cm-meta-page" role="tabpanel" aria-labelledby="cm-adv-h-meta" hidden><h3 id="cm-adv-h-meta">Метаданные и регион</h3>
      <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="report"></span><span>Перезаписать метаданные результата</span></span><input id="cm-metadata" type="checkbox" checked></label>
@@ -402,6 +401,7 @@
   </div>
   <div class="button-row cm-adv-actions"><span class="hint">Изменения применяются сразу и сохраняются автоматически.</span><button type="button" id="cm-advanced-done" class="button primary">Готово</button></div>
  </dialog>
+ <dialog id="cm-confirm-dialog" class="modal cm-confirm-modal" aria-labelledby="cm-confirm-title" aria-describedby="cm-confirm-message"><form method="dialog"><h2 id="cm-confirm-title"></h2><p id="cm-confirm-message"></p><div class="cm-confirm-actions"><button type="submit" value="cancel" id="cm-confirm-cancel" class="button quiet">Отмена</button><button type="submit" value="ok" id="cm-confirm-ok" class="button primary">OK</button></div></form></dialog>
  <dialog id="cm-plan-dialog" class="modal cm-plan-modal" aria-labelledby="cm-plan-title"><div class="dialog-heading"><h2 id="cm-plan-title">План обработки</h2><button type="button" id="cm-plan-close" class="icon-button" aria-label="Закрыть план"><span data-icon="close"></span></button></div><p id="cm-plan-totals" class="cm-plan-totals"></p><ul id="cm-plan-warnings" class="cm-plan-warnings"></ul><div id="cm-plan-list" class="cm-plan-list"></div><div class="button-row cm-plan-actions"><button type="button" id="cm-plan-run" class="button primary">Обработать</button><button type="button" id="cm-plan-cancel" class="button quiet">Закрыть</button></div></dialog>
  <dialog id="cm-dir-dialog" class="modal cm-dir-modal" aria-labelledby="cm-dir-modal-title">
   <div class="dialog-heading">
