@@ -1005,7 +1005,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-of
 
 /* ---------- Toasts: top centre over the viewer picture, never over buttons ---------- */
 .cm-toast-container {
-  top: calc(var(--titlebar-h) + 50px);
+  top: calc(var(--titlebar-h) + 82px);
   bottom: auto;
   left: calc(50% - 6px);
   right: auto;
@@ -1172,6 +1172,45 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-of
 }
 
 /* Media list: when the remove button appears, the name makes room for it (ellipsis before the ×) */
-.cm-file:hover .cm-file-select, .cm-file:has(.cm-file-remove:focus-visible) .cm-file-select { padding-right: 26px; }
+.cm-file:hover .cm-file-select, .cm-file:has(.cm-file-remove:focus-visible) .cm-file-select { padding-right: 32px; }
 .cm-file:hover .cm-file-flag { visibility: hidden; }
 .cm-trim-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; z-index: 3; }
+
+/* Media footer: readable labels; with copies to delete the actions wrap to a second line instead of squeezing */
+.cm-source-actions { flex-wrap: wrap; align-items: center; row-gap: 6px; }
+#cm-restore-list { flex: 1 1 auto; min-width: max-content; order: 1; }
+#cm-empty-list { order: 2; margin-left: auto; }
+#cm-delete-copies { order: 3; flex: 1 1 100%; justify-content: center; min-height: 26px; }
+
+/* «Обрезка и размытие»: one baseline per row, numbers aligned right */
+#creo-view .cm-trim-row, #creo-view .cm-zone-row { align-items: flex-end; column-gap: 10px; }
+#creo-view .cm-trim-row label, #creo-view .cm-zone-row label { display: grid; gap: 4px; }
+#creo-view .cm-trim-row input, #creo-view .cm-zone-row input { height: 30px; min-height: 30px; text-align: right; font-variant-numeric: tabular-nums; }
+#creo-view .cm-zone-row .hint { align-self: flex-end; line-height: 30px; margin: 0; }
+#creo-view .cm-zone-row .button { align-self: flex-end; min-height: 30px; }
+#creo-view .cm-trim-row .hint { margin: 0; }
+
+/* Toasts never take clicks from what is under them (only their close button does) */
+.cm-toast { pointer-events: none; }
+.cm-toast-close { pointer-events: auto; }
+
+/* Empty «Экспорт»: where the files will go */
+.results-empty .cm-empty-output {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(640px, 90%);
+  margin: 18px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+.results-empty .cm-empty-output .ui-icon { width: 14px; height: 14px; color: var(--faint); }
+.results-empty .cm-empty-output code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-2); }
+
+/* Media header at narrow widths: «2 из 3» instead of a bare number */
+.cm-count-total { display: none; }
+@media (max-width: 1240px) { .cm-count-total { display: inline; } }

@@ -24,8 +24,8 @@
  /* Fractional fields show a decimal comma like every other number in the app; code keeps reading and writing dot decimals. */
  const valueDesc=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
  function decimalize(root){for(const el of root.querySelectorAll('input[type=number]')){const step=Number(el.getAttribute('step'));if(!(step>0&&step<1))continue;
-  const raw=valueDesc.get.call(el);el.type='text';el.inputMode='decimal';el.dataset.decimal='1';el.autocomplete='off';el.spellcheck=false;el.pattern='\\s*-?\\d*((\\.|,)\\d+)?\\s*';
-  Object.defineProperty(el,'value',{configurable:true,get(){return valueDesc.get.call(this).trim().replace(',','.');},set(v){valueDesc.set.call(this,v===''||v==null?'':String(v).replace('.',','));}});
+  const raw=valueDesc.get.call(el),dec=(String(el.getAttribute('step')).split('.')[1]||'').length;el.type='text';el.inputMode='decimal';el.dataset.decimal='1';el.autocomplete='off';el.spellcheck=false;el.pattern='\\s*-?\\d*((\\.|,)\\d+)?\\s*';
+  Object.defineProperty(el,'value',{configurable:true,get(){return valueDesc.get.call(this).trim().replace(',','.');},set(v){const n=Number(String(v).replace(',','.'));valueDesc.set.call(this,v===''||v==null?'':Number.isFinite(n)?n.toFixed(dec).replace('.',','):String(v));}});
   el.value=raw;}}
  document.addEventListener('keydown',e=>{const t=e.target;if(!t?.dataset?.decimal||e.key!=='ArrowUp'&&e.key!=='ArrowDown'||t.disabled||t.readOnly)return;e.preventDefault();
   const step=Number(t.getAttribute('step'))||1,min=t.min===''?-Infinity:Number(t.min),max=t.max===''?Infinity:Number(t.max),dec=(String(step).split('.')[1]||'').length;
@@ -231,7 +231,7 @@
   syncTailPills();
   $('cm-music-normalize-row').hidden=!musicOn;
   const quietTail=!off&&!!s.tailNoMusic;if($('cm-tail-no-music-row'))$('cm-tail-no-music-row').hidden=off||!musicOn;
-  const sub=$('cm-music-mix-sub');if(sub)sub.textContent=off?'Только аудио поверх ролика, без видеохвостов':quietTail?'Фоновая музыка только поверх ролика, хвосты без неё':'Фоновая музыка поверх ролика и видеохвостов';
+  const sub=$('cm-music-mix-sub');if(sub)sub.textContent=unique?'Музыка поверх каждого варианта':off?'Музыка поверх ролика, видеохвосты выключены':quietTail?'Фоновая музыка только поверх ролика, хвосты без неё':'Фоновая музыка поверх ролика и видеохвостов';
   const n=k=>workspace[k].length,seconds=s.tailSeconds;
   const length=seconds%60===0?seconds/60+' мин':seconds+' с';
   const parts=[];
@@ -316,8 +316,8 @@
   if(focusRow)$('cm-files').querySelector(`[data-media-id="${focusRow}"] ${focusPart}`)?.focus({preventScroll:true});
   $('cm-source-actions').hidden=!all.length&&!hidden;
   $('cm-empty-list').disabled=!all.length;$('cm-restore-list').disabled=!hidden;
-  const copies=hiddenCopies(),dropCopies=$('cm-delete-copies');if(dropCopies){dropCopies.hidden=!copies.length;dropCopies.lastChild.textContent='Удалить копии · '+copies.length;dropCopies.title='Удалить копии убранных файлов из папки CreoMaker ('+bytes(copies.reduce((a,m)=>a+(m.size||0),0))+'). Исходные файлы не трогаются.';}
-  $('cm-restore-list').lastChild.textContent='Вернуть из библиотеки'+(hidden?' · '+hidden:'');
+  const copies=hiddenCopies(),dropCopies=$('cm-delete-copies');if(dropCopies){dropCopies.hidden=!copies.length;dropCopies.lastChild.textContent='Удалить копии ('+copies.length+')';dropCopies.title='Удалить копии убранных файлов из папки CreoMaker ('+bytes(copies.reduce((a,m)=>a+(m.size||0),0))+'). Исходные файлы не трогаются.';}
+  $('cm-restore-list').lastChild.textContent='Вернуть убранные'+(hidden?' ('+hidden+')':'');$('cm-restore-list').title=hidden?'Вернуть в список '+plural(hidden,'убранный файл','убранных файла','убранных файлов'):'Убранных файлов нет';
   $('cm-drop').classList.toggle('is-empty',!all.length);
   updateEstimate();}
  /* Media list rows: a small frame, duration and size. Frames are grabbed in the page from the file itself, one at a
@@ -440,7 +440,7 @@
   Object.assign($('cm-trim-range').style,{left:e.start/d*100+'%',width:Math.max(0,(e.end-e.start)/d*100)+'%'});for(const h of $('cm-trim-range').querySelectorAll('[data-trim]')){const v=e[h.dataset.trim];h.setAttribute('aria-valuemin','0');h.setAttribute('aria-valuemax',String(Math.round(d*100)/100));h.setAttribute('aria-valuenow',String(Math.round(v*100)/100));h.setAttribute('aria-valuetext',time(v));}$('cm-playhead').style.left=Math.min(100,(e.time||0)/d*100)+'%';
   const len=e.end-e.start,s=workspace.settings,hasAudio=s.musicMix!==false&&workspace.music.length>0;
   const trimmed=s.mode==='clean'&&(e.start>0||e.end<d-.01),info=$('cm-trim-info');if(info){info.hidden=!trimmed;if(trimmed)info.textContent='Фрагмент '+time(e.start).replace(' с','')+'–'+time(e.end)+' · '+time(len);}
-  $('cm-trim-length').textContent=s.mode==='unique'?'Длительность '+wholeTime(d)+(hasAudio?' · с аудио':''):'Фрагмент '+(e.start===0&&e.end===d&&d>=1?wholeTime(len):time(len))+(s.intro&&workspace.intros.length?' · со вставкой в начале':'')+(s.tailmix?' · с хвостами '+wholeTime(len+s.tailSeconds):hasAudio?' · только аудио':'');}
+  $('cm-trim-length').textContent=s.mode==='unique'?'Длительность '+wholeTime(d)+(hasAudio?' · с музыкой':''):'Фрагмент '+(e.start===0&&e.end===d&&d>=1?wholeTime(len):time(len))+(s.intro&&workspace.intros.length?' · со вставкой в начале':'')+(s.tailmix?' · с хвостами '+wholeTime(len+s.tailSeconds):hasAudio?' · с музыкой':'');}
  function setTime(t){const e=edit();if(!e)return;const d=current.probe.duration;e.time=Math.max(0,Math.min(d,roundTime(t)));$('cm-seek').value=e.time;$('cm-position').textContent=positionText(e.time);updateTrimUI();save();schedulePreview();}
  function stepFrame(dir){if(!current?.probe||current.probe.image)return;stopStagePlayback();setTime((edit().time||0)+dir/(current.probe.frameRate||30));}
  function setTrim(key,value){const e=edit(),d=current.probe.duration,rounded=roundTime(value),v=key==='end'?P.trimEnd(rounded,d):rounded;
@@ -617,6 +617,7 @@
    rootEl.dataset.full=full;
   }
   if(resetBtn)resetBtn.hidden=!isCustomOutput;
+  const empty=$('cm-empty-output-path');if(empty){empty.textContent=beside?'подпапку CreoMaker рядом с исходником':currentOutputRoot||'';empty.title=currentOutputRoot||'';}
  }
  function openOutputDirDialog(){
   const dlg=$('cm-dir-dialog'),inp=$('cm-dir-input'),hint=$('cm-dir-hint'),err=$('cm-dir-error');
@@ -696,7 +697,7 @@
  function updateEstimate(){if(!loaded&&!opening)return;const p=plan(),s=workspace.settings,n=p.included.length,queued=jobs.filter(j=>j.status==='queued').length;
   $('cm-estimate').textContent=p.total?'На выходе: '+plural(p.total,'файл','файла','файлов'):'';
   $('cm-plan-line').textContent=n?(s.mode==='clean'?plural(n,'видео','видео','видео')+' × '+plural(p.formats.length,'формат','формата','форматов'):plural(n,'файл','файла','файлов')+' × '+plural(p.copies,'копия','копии','копий'))+(p.skipped.length?' · пропуск фото: '+p.skipped.length:''):'';
-  const sel=selectedMedia(),usable=s.mode==='clean'?sel.filter(m=>!isImage(m)):sel,skippedPhotos=sel.length-usable.length;$('cm-input-count').hidden=!sel.length;$('cm-input-count').innerHTML='<span class="cm-count-prefix">В пакете: </span>'+usable.length;$('cm-input-count').setAttribute('aria-label','В пакете: '+usable.length);$('cm-input-count').title=skippedPhotos?'Ещё '+plural(skippedPhotos,'фото','фото','фото')+' отмечено, в «Подготовке» фото пропускаются':'';
+  const sel=selectedMedia(),usable=s.mode==='clean'?sel.filter(m=>!isImage(m)):sel,skippedPhotos=sel.length-usable.length;$('cm-input-count').hidden=!sel.length;$('cm-input-count').innerHTML='<span class="cm-count-prefix">В пакете: </span>'+usable.length+'<span class="cm-count-total"> из '+visibleInputs().length+'</span>';$('cm-input-count').setAttribute('aria-label','В пакете: '+usable.length);$('cm-input-count').title=skippedPhotos?'Ещё '+plural(skippedPhotos,'фото','фото','фото')+' отмечено, в «Подготовке» фото пропускаются':'';
   const reason=runBlockers(p);$('cm-run').hidden=busy;$('cm-queue').hidden=!busy;$('cm-run').textContent=s.mode==='unique'?'Создать варианты':'Создать видео';
   if((s.mode==='unique'||p.formats.length)&&$('cm-status').textContent==='Нужен хотя бы один формат.')status('');
   $('cm-run').disabled=$('cm-queue').disabled=!!reason;if($('cm-plan-open'))$('cm-plan-open').disabled=!sel.length;
@@ -704,7 +705,7 @@
   $('cm-run-reason').classList.toggle('is-blocked',!!reason&&!!sel.length);
   updateNameExample();updateTailFields();presetState();updatePlanIfOpen(p);updateAdvancedSummary();}
  function renderPlan(p=plan()){const s=workspace.settings,preset=matchedPreset(),hasMusic=s.musicMix!==false&&workspace.music.length>0;
-  $('cm-plan-totals').innerHTML=`<strong>${plural(p.total,'файл','файла','файлов')}</strong> · ${s.mode==='clean'?'Подготовка: '+esc(p.formats.join(', '))+' · '+scaleLabels[s.scale]+(s.intro?' · вставка в начале'+(s.introSeconds>0?' '+introLabel(s.introSeconds):''):'')+(s.tailmix?' · хвосты '+s.tailSeconds+' с'+(hasMusic&&s.tailNoMusic?' без музыки':''):hasMusic?' · только аудио':' · без хвостов'):'уникализация: '+plural(p.copies,'копия','копии','копий')+(hasMusic?' · только аудио':'')}${preset?' · пресет «'+esc(preset.name)+'»':''}${p.seconds?' · видео суммарно ≈ '+Math.round(p.seconds/60*10)/10+' мин':''}`;
+  $('cm-plan-totals').innerHTML=`<strong>${plural(p.total,'файл','файла','файлов')}</strong> · ${s.mode==='clean'?'Подготовка: '+esc(p.formats.join(', '))+' · '+scaleLabels[s.scale]+(s.intro?' · вставка в начале'+(s.introSeconds>0?' '+introLabel(s.introSeconds):''):'')+(s.tailmix?' · хвосты '+s.tailSeconds+' с'+(hasMusic&&s.tailNoMusic?' без музыки':''):hasMusic?' · с музыкой':' · без хвостов'):'уникализация: '+plural(p.copies,'копия','копии','копий')+(hasMusic?' · с музыкой':'')}${preset?' · пресет «'+esc(preset.name)+'»':''}${p.seconds?' · видео суммарно ≈ '+Math.round(p.seconds/60*10)/10+' мин':''}`;
   $('cm-plan-warnings').innerHTML=p.warnings.map(w=>`<li class="is-${w.level}">${esc(w.text)}</li>`).join('');
   $('cm-plan-list').innerHTML=p.items.map(i=>`<details class="cm-plan-item${i.skipped?' is-skipped':''}" ${p.items.length<=4&&!i.skipped?'open':''}><summary><span>${esc(i.name)}</span><small>${i.skipped?esc(i.skipped):plural(i.outputs.length,'файл','файла','файлов')+(i.length&&!i.image?' · '+time(i.length):'')}</small></summary>${i.outputs.length?'<ul>'+i.outputs.map(n=>'<li><code>'+esc(n)+'</code></li>').join('')+'</ul>':''}</details>`).join('')||'<p class="hint">Отметьте исходники слева.</p>';
   const reason=runBlockers(p);$('cm-plan-run').disabled=!!reason;$('cm-plan-run').textContent=busy?'В очередь':s.mode==='unique'?'Создать варианты':'Создать видео';}
@@ -736,7 +737,7 @@
  const jobWhen=j=>(j.mode==='unique'?'Варианты':'Подготовка')+' · '+new Date(j.createdAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
  const jobName=j=>{const src=j.sources||[],first=(src[0]?.name||'').replace(/\.[^.]+$/,'');return first?first+(src.length>1?' +'+(src.length-1):''):(j.mode==='unique'?'Варианты':'Подготовка');};
  const jobTitle=j=>jobName(j)+' · '+jobWhen(j);
- function jobMeta(j){const s=j.summary;if(!s)return 'Задача из прежней версии · параметры доступны через «Взять настройки».';return [s.mode==='clean'?'Форматы '+s.formats.join(', ')+' · '+(scaleLabels[s.scale]||s.scale)+(s.intro?' · вставка в начале':'')+(s.tailmix?' · хвосты':s.music?' · только аудио':''):plural(s.copies,'копия','копии','копий')+(s.music?' · только аудио':''),j.sources?plural(j.sources.length,'исходник','исходника','исходников'):'',s.preset?'пресет «'+s.preset+'»':'',s.nameTag?'метка '+s.nameTag:''].filter(Boolean).join(' · ');}
+ function jobMeta(j){const s=j.summary;if(!s)return 'Задача из прежней версии · параметры доступны через «Взять настройки».';return [s.mode==='clean'?'Форматы '+s.formats.join(', ')+' · '+(scaleLabels[s.scale]||s.scale)+(s.intro?' · вставка в начале':'')+(s.tailmix?' · хвосты':s.music?' · с музыкой':''):plural(s.copies,'копия','копии','копий')+(s.music?' · с музыкой':''),j.sources?plural(j.sources.length,'исходник','исходника','исходников'):'',s.preset?'пресет «'+s.preset+'»':'',s.nameTag?'метка '+s.nameTag:''].filter(Boolean).join(' · ');}
  /** Groups outputs by source: new jobs carry input IDs; older jobs fall back to the NNN_ name prefix. */
  function groupOutputs(j){const groups=new Map(),sources=j.sources||[];
   for(const o of j.outputs){let key=o.input,name;if(!key){const n=Number(/^(\d{3})_/.exec(o.name)?.[1]);key=sources[n-1]?.id||'#'+(n||0);}name=sources.find(s=>s.id===key)?.name||refs.get(key)?.name||(key.startsWith('#')?'Исходник '+key.slice(1):'Исходник');
@@ -769,7 +770,7 @@
   $('cm-progress-label').textContent=chosen.status==='queued'?'Ждёт своей очереди'+(chosen.queuePosition?' · позиция '+chosen.queuePosition:''):active?Math.round(chosen.progress*100)+'% · '+chosen.label:chosen.label;
   $('cm-job-error').hidden=!chosen.error;$('cm-job-error').textContent=chosen.error?'Ошибка: '+chosen.error:'';
   $('cm-log').textContent=(chosen.logs||[]).map(l=>new Date(l.time).toLocaleTimeString('ru-RU')+'  '+l.text).join('\n')+(chosen.error?'\n'+chosen.error:'');$('cm-output-path').textContent=chosen.outputDir;
-  $('cm-results').innerHTML=groupOutputs(chosen).map(g=>`<section class="cm-result-group"><header><strong>${esc(g.name)}</strong><span class="hint">${plural(g.outputs.length,'файл','файла','файлов')}</span>${g.id&&refs.has(g.id)?`<button type="button" class="cm-text-button" data-open-source="${esc(g.id)}">Открыть в редакторе</button>`:''}</header>${g.outputs.map(o=>`<div class="cm-output"><div><strong>${esc(o.name)}</strong><small>${o.width} × ${o.height} · ${bytes(o.size)}${o.duration?' · '+time(o.duration):''}</small>${verificationHTML(o,chosen)}</div><button type="button" class="icon-button" data-preview-output="${esc(o.name)}" data-source="${esc(g.id||'')}" aria-label="Посмотреть ${esc(o.name)}">${icon('eye')}</button>${window.creoDesktop?.isDesktop?`<button type="button" class="button small quiet" data-reveal-output="${esc(o.name)}" title="Показать файл в папке">${icon('folder')}В папке</button>`:`<a class="button small quiet" href="${esc(outputURL(chosen.id,o.name,true))}" download aria-label="Скачать ${esc(o.name)}">${icon('download')}Скачать</a>`}</div>`).join('')}</section>`).join('')||(terminal.has(chosen.status)?'<p class="hint">Готовых файлов нет.</p>':'');
+  $('cm-results').innerHTML=groupOutputs(chosen).map(g=>`<section class="cm-result-group"><header><strong>${esc(g.name)}</strong><span class="hint">${plural(g.outputs.length,'файл','файла','файлов')}</span>${g.id&&refs.has(g.id)?`<button type="button" class="cm-text-button" data-open-source="${esc(g.id)}">Открыть в редакторе</button>`:''}</header>${g.outputs.map(o=>`<div class="cm-output"><div><strong>${esc(o.name)}</strong><small>${o.width} × ${o.height} · ${bytes(o.size)}${o.duration?' · '+time(o.duration):''}</small>${verificationHTML(o,chosen)}</div><button type="button" class="icon-button" data-preview-output="${esc(o.name)}" data-source="${esc(g.id||'')}" aria-label="Посмотреть ${esc(o.name)}">${icon('eye')}</button>${window.creoDesktop?.isDesktop?`<button type="button" class="button small quiet" data-reveal-output="${esc(o.name)}" title="Показать файл в папке">${icon('folder')}Показать в папке</button>`:`<a class="button small quiet" href="${esc(outputURL(chosen.id,o.name,true))}" download aria-label="Скачать ${esc(o.name)}">${icon('download')}Скачать</a>`}</div>`).join('')}</section>`).join('')||(terminal.has(chosen.status)?'<p class="hint">Готовых файлов нет.</p>':'');
   $('cm-folder').disabled=chosen.status==='queued';$('cm-export-folder').hidden=!window.showDirectoryPicker;$('cm-export-folder').disabled=!chosen.outputs.length;
   if($('cm-delete-job'))$('cm-delete-job').disabled=active;
   $('cm-reuse-job').disabled=false;$('cm-retry-job').disabled=active;$('cm-retry-job').lastChild.textContent=busy?'Повторить в очереди':'Повторить';
@@ -875,7 +876,7 @@
     }
    }
    save();renderFiles();updateStage();
-   status('Файл убран из списка. Его можно вернуть кнопкой «Вернуть из библиотеки».');
+   status('Файл убран из списка. Его можно вернуть кнопкой «Вернуть убранные» внизу списка.');
    return;
   }
   if(e.target.closest('[data-select-file]'))return selectFile(id,{showEditor:true});
@@ -1021,7 +1022,7 @@
  on('cm-job-cancel','click',async()=>{const j=jobs.find(v=>v.id===selectedJob);if(j&&(j.status==='running'||j.status==='queued'))await api('cancel',{method:'POST',data:{id:j.id}});});
  on('cm-jobs','click',e=>{const b=e.target.closest('[data-job]');if(b){selectedJob=b.dataset.job;renderJobs();}});
  on('cm-folder','click',async()=>{const r=await api('open-folder',{method:'POST',data:{id:selectedJob}});status('Папка передана Проводнику: '+r.path);});
- on('cm-change-dir-btn','click',browseOutputDir);
+ on('cm-change-dir-btn','click',browseOutputDir);on('cm-empty-output-change','click',browseOutputDir);
  on('cm-footer-change-dir','click',browseOutputDir);
  on('cm-open-root-btn','click',openRootFolder);
  on('cm-root-path','click',openRootFolder);

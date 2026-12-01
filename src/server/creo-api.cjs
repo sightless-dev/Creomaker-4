@@ -8,15 +8,17 @@ const Updater=require('./creo-updater.cjs');
 const AssetsManager=require('./creo-assets-manager.cjs');
 const mime={'.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.flac':'audio/flac','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.bmp':'image/bmp','.tiff':'image/tiff'};
 const validId=v=>typeof v==='string'&&/^[\p{L}\p{N}._-]{1,140}$/u.test(v)&&!v.includes('..')&&path.basename(v)===v;
-function generateJobFolder({mode='clean',inputs=[],tag='',preset=''}={}){
-  const modeStr=mode==='clean'?'Clean3':'Уникализация';
+// Folder names follow the modes as the interface names them and end with the local date and time,
+// e.g. «Подготовка_creo_vertical_01_и_ещё_2_2026-12-01_20-27».
+function generateJobFolder({mode='clean',inputs=[],tag='',preset='',createdAt=new Date()}={}){
+  const modeStr=mode==='clean'?'Подготовка':'Варианты';
   const parts=[modeStr];
   if(inputs.length>0){
     const first=inputs[0];
     const firstName=typeof first==='string'?first:(first?.name||'');
     let base=Profiles.safeBase(firstName).replace(/_+/g,'_').replace(/^_|_$/g,'');
     if(base&&base!=='media'){
-      const countSuffix=inputs.length>1?'_ещё'+(inputs.length-1):'';
+      const countSuffix=inputs.length>1?'_и_ещё_'+(inputs.length-1):'';
       parts.push(base+countSuffix);
     }else if(inputs.length>1){
       parts.push(inputs.length+'файлов');
@@ -29,7 +31,9 @@ function generateJobFolder({mode='clean',inputs=[],tag='',preset=''}={}){
     const p=Profiles.safeTag(preset);
     if(p)parts.push(p);
   }
-  return parts.join('_').slice(0,110);
+  const d=createdAt instanceof Date&&!Number.isNaN(createdAt.getTime())?createdAt:new Date(),pad=n=>String(n).padStart(2,'0');
+  const stamp=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'_'+pad(d.getHours())+'-'+pad(d.getMinutes());
+  return parts.join('_').slice(0,110-stamp.length-1).replace(/_+$/,'')+'_'+stamp;
 }
 function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(root,'assets'),onUpdated,desktop=process.env.CREOMAKER_DESKTOP==='1'}={}){
  const dir=dataDir||path.join(root,'data','creomaker'),uploads=path.join(dir,'uploads'),defaultResults=path.join(dir,'results'),previews=path.join(dir,'previews');
@@ -307,7 +311,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     if(wantsQueue&&queue.length+reservedJobs.size>=20)throw Error('В очереди уже 20 задач. Дождитесь их выполнения.');
     if(!wantsQueue)starting=true;
     try{const request=await body(req);delete request.queue;request.settings=config(request.settings);
-    if(!Array.isArray(request.inputs)||!request.inputs.length||request.inputs.length>200)throw Error('Добавьте от 1 до 200 исходников.');request.inputs=[...new Set(request.inputs)];if(request.settings.mode==='clean'&&request.inputs.some(id=>!videoExts.includes(path.extname(resolveMedia(id).path).toLowerCase())))throw Error('Clean3 принимает только видео. Изображения обрабатываются в уникализации.');request.inputs.forEach(id=>{if(resolveMedia(id).kind!=='inputs')throw Error('Нужен исходный файл.');});
+    if(!Array.isArray(request.inputs)||!request.inputs.length||request.inputs.length>200)throw Error('Добавьте от 1 до 200 исходников.');request.inputs=[...new Set(request.inputs)];if(request.settings.mode==='clean'&&request.inputs.some(id=>!videoExts.includes(path.extname(resolveMedia(id).path).toLowerCase())))throw Error('«Подготовка» принимает только видео. Фото обрабатываются в «Вариантах».');request.inputs.forEach(id=>{if(resolveMedia(id).kind!=='inputs')throw Error('Нужен исходный файл.');});
     if(request.intros==null)request.intros=[];
     for(const key of ['tails','intros','music','tailMusic']){if(!Array.isArray(request[key])||request[key].length>100)throw Error('В группе должно быть не более 100 файлов.');request[key].forEach(v=>{if(resolveMedia(['tails','intros'].includes(key)?v:v.id).kind!==key)throw Error('Неверная группа медиа.');});}
     if(request.settings.mode==='clean'&&request.settings.tailmix&&!request.tails.length)throw Error('Хвосты включены, но не выбраны. Выберите хвосты или выключите их.');

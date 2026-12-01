@@ -56,9 +56,9 @@
    </div>
    <div id="cm-files" class="cm-files" role="list" aria-label="Исходники"></div>
    <div id="cm-source-actions" class="cm-source-actions" hidden>
-    <button type="button" id="cm-restore-list" class="button small quiet" disabled><span data-icon="restore"></span>Вернуть из библиотеки</button>
+    <button type="button" id="cm-restore-list" class="button small quiet" disabled><span data-icon="restore"></span>Вернуть убранные</button>
     <button type="button" id="cm-delete-copies" class="button small quiet" hidden><span data-icon="trash"></span>Удалить копии</button>
-    <button type="button" id="cm-empty-list" class="icon-button" aria-label="Убрать файлы из списка" title="Убрать файлы из списка" disabled><span data-icon="trash"></span></button>
+    <button type="button" id="cm-empty-list" class="icon-button" aria-label="Убрать все файлы из списка" title="Убрать все файлы из списка (файлы на диске не удаляются)" disabled><span data-icon="archive"></span></button>
    </div>
   </aside>
 
@@ -193,7 +193,7 @@
       </div>
      </div>
      <label class="cm-setting-row cm-setting-toggle" id="cm-music-mix-row">
-      <span class="cm-setting-label"><span data-icon="music"></span><span><strong>Наложить фоновое аудио</strong><small class="cm-row-sub" id="cm-music-mix-sub">Только аудио поверх ролика, без видеохвостов</small></span></span>
+      <span class="cm-setting-label"><span data-icon="music"></span><span><strong>Наложить фоновое аудио</strong><small class="cm-row-sub" id="cm-music-mix-sub">Музыка поверх ролика, видеохвосты выключены</small></span></span>
       <input id="cm-music-mix" type="checkbox" checked>
      </label>
      <label class="cm-setting-row cm-setting-toggle" id="cm-music-normalize-row">
@@ -319,7 +319,7 @@
  <div class="app-view view-results">
  <section class="panel cm-delivery" hidden id="cm-delivery" aria-labelledby="cm-delivery-title">
   <div class="cm-section-title">
-   <div><h2 id="cm-delivery-title">Результаты и задачи</h2></div>
+   <div><h2 id="cm-delivery-title">Экспорт</h2></div>
    <div class="button-row cm-delivery-tools">
     <button type="button" id="cm-clear-jobs" class="button small quiet" title="Очистить список завершённых задач"><span data-icon="trash"></span>Очистить список</button>
     <span id="cm-queue-count" class="pill" hidden></span>
@@ -362,6 +362,7 @@
   <strong>Очередь пуста</strong>
   <p class="hint">Выберите файлы в разделе «Монтаж» и нажмите «Создать видео». Задачи и готовые файлы появятся здесь.</p>
   <button type="button" class="button small" data-goto-view="edit"><span data-icon="film"></span>Перейти к монтажу</button>
+  <p class="cm-empty-output"><span data-icon="folder"></span><span>Готовые файлы сохранятся в</span><code id="cm-empty-output-path"></code><button type="button" id="cm-empty-output-change" class="cm-text-button">Сменить папку</button></p>
  </div>
  </div>
 

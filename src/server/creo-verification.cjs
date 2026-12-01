@@ -192,6 +192,9 @@ async function inspect(engine, file, signal) {
   };
 }
 
+// Report messages are read by people: Russian decimal comma, sensible precision.
+const ru = (v, digits) => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: digits, useGrouping: false });
+
 function compare(source, output, { requireSignals = true, requireAudio = requireSignals, metadataEnabled = true, mainDuration, tailSeconds = 0 } = {}) {
   const checks = [];
   const add = (id, label, state, message) => checks.push({ id, label, state, message });
@@ -208,12 +211,12 @@ function compare(source, output, { requireSignals = true, requireAudio = require
     edgeDistance += a.edges.reduce((sum, v, j) => sum + Math.abs(v - b.edges[j]), 0) / source.frames.length;
   }
   const visualChanged = colorDistance >= 2;
-  add('video', 'Видеоотпечаток', ...optional(visualChanged ? 'changed' : 'same', 'Разница цветовых блоков ' + round(colorDistance) + ' / 255'));
+  add('video', 'Видеоотпечаток', ...optional(visualChanged ? 'changed' : 'same', 'Разница цветовых блоков ' + ru(colorDistance, 1) + ' / 255'));
   const spatiallyReadable = source.frames.some(f => f.edgeSum > 1) && output.frames.some(f => f.edgeSum > 1);
   const aspectChanged = Math.abs(source.width / source.height - output.width / output.height) > .01;
-  add('composition', 'Композиция кадра', !requireSignals ? 'na' : aspectChanged || edgeDistance >= .035 ? 'changed' : !spatiallyReadable ? 'unavailable' : 'same', !requireSignals ? 'Преобразование не запрошено' : aspectChanged ? 'Изменены пропорции кадра' : !spatiallyReadable ? 'Однородные кадры — недостаточно деталей' : 'Разница пространственных границ ' + round(edgeDistance));
+  add('composition', 'Композиция кадра', !requireSignals ? 'na' : aspectChanged || edgeDistance >= .035 ? 'changed' : !spatiallyReadable ? 'unavailable' : 'same', !requireSignals ? 'Преобразование не запрошено' : aspectChanged ? 'Изменены пропорции кадра' : !spatiallyReadable ? 'Однородные кадры — недостаточно деталей' : 'Разница пространственных границ ' + ru(edgeDistance, 3));
   const knownFps = Number.isFinite(source.fps) && source.fps > 0 && Number.isFinite(output.fps) && output.fps > 0;
-  add('fps', 'Частота кадров', !requireSignals ? 'na' : !knownFps ? 'unavailable' : Math.abs(source.fps - output.fps) > .05 ? 'changed' : 'same', knownFps ? round(source.fps) + ' → ' + round(output.fps) + ' кадр/с' : 'Недостаточно данных о частоте кадров');
+  add('fps', 'Частота кадров', !requireSignals ? 'na' : !knownFps ? 'unavailable' : Math.abs(source.fps - output.fps) > .05 ? 'changed' : 'same', knownFps ? ru(source.fps, 2) + ' → ' + ru(output.fps, 2) + ' кадр/с' : 'Недостаточно данных о частоте кадров');
   const a = source.audio, b = output.audio;
   if (!requireAudio || !a?.audible && !b?.audible) {
     for (const [id, label] of [['audio', 'Аудиоотпечаток'], ['spectrum', 'Спектр звука'], ['amplitude', 'Амплитуда звука']]) add(id, label, 'na', !requireAudio ? 'Преобразование не запрошено' : 'Нет слышимого звука для сравнения');
@@ -226,13 +229,13 @@ function compare(source, output, { requireSignals = true, requireAudio = require
     const centroid = Math.abs(a.centroidHz - b.centroidHz) / Math.max(1, a.centroidHz);
     const sufficient = a.windows > 0 && b.windows > 0;
     add('audio', 'Аудиоотпечаток', !sufficient ? 'unavailable' : a.fingerprint !== b.fingerprint ? 'changed' : 'same', sufficient ? 'Отпечаток полос и спектрального центра' : 'Фрагмент слишком короткий для спектрального анализа');
-    add('spectrum', 'Спектр звука', ...optional(!sufficient ? 'unavailable' : spectrum >= .01 || centroid >= .01 ? 'changed' : 'same', sufficient ? round(a.centroidHz) + ' → ' + round(b.centroidHz) + ' Гц · разница полос ' + round(spectrum) : 'Фрагмент слишком короткий для спектрального анализа'));
-    add('amplitude', 'Амплитуда звука', ...optional(Math.max(Math.abs(a.rmsDb - b.rmsDb), Math.abs(a.peakDb - b.peakDb)) >= .25 ? 'changed' : 'same', 'RMS ' + a.rmsDb + ' → ' + b.rmsDb + ' dBFS · пик ' + a.peakDb + ' → ' + b.peakDb + ' dBFS'));
+    add('spectrum', 'Спектр звука', ...optional(!sufficient ? 'unavailable' : spectrum >= .01 || centroid >= .01 ? 'changed' : 'same', sufficient ? ru(a.centroidHz, 0) + ' → ' + ru(b.centroidHz, 0) + ' Гц · разница полос ' + ru(spectrum, 3) : 'Фрагмент слишком короткий для спектрального анализа'));
+    add('amplitude', 'Амплитуда звука', ...optional(Math.max(Math.abs(a.rmsDb - b.rmsDb), Math.abs(a.peakDb - b.peakDb)) >= .25 ? 'changed' : 'same', 'RMS ' + ru(a.rmsDb, 1) + ' → ' + ru(b.rmsDb, 1) + ' dBFS · пик ' + ru(a.peakDb, 1) + ' → ' + ru(b.peakDb, 1) + ' dBFS'));
   }
   if (tailSeconds) {
     const observed = output.duration - mainDuration;
     const matches = Math.abs(observed - tailSeconds) <= Math.max(.12, 2 / (output.fps || 30));
-    add('tails', 'Длительность хвостов', matches ? 'changed' : 'same', 'Ожидалось ' + tailSeconds + ' с · измерено ' + round(observed) + ' с');
+    add('tails', 'Длительность хвостов', matches ? 'changed' : 'same', 'Ожидалось ' + ru(tailSeconds, 2) + ' с · измерено ' + ru(observed, 2) + ' с');
   }
   const warnings = checks.filter(c => c.state === 'same' || c.state === 'unavailable').length;
   return { status: warnings ? 'warning' : 'verified', checks, warnings, changed: checks.filter(c => c.state === 'changed').length };
