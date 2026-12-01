@@ -160,6 +160,19 @@
       <span class="cm-setting-label"><span data-icon="film"></span><span><strong>Начальная вставка</strong><small class="cm-row-sub">Ролик-заставка в начале со своим звуком, музыка начнётся после неё</small></span></span>
       <input id="cm-intro" type="checkbox">
      </label>
+     <div class="cm-tail-duration-control" id="cm-intro-duration-control">
+      <div class="cm-tail-duration-header">
+       <label class="hint" for="cm-intro-seconds">Длина вставки · <span id="cm-intro-duration-val">целиком</span></label>
+       <label class="cm-volume"><input id="cm-intro-seconds" type="number" min="0" max="600" step="0.1" value="0" aria-label="Длина вставки в секундах, 0 — целиком">с</label>
+      </div>
+      <div class="cm-copy-pills" role="group" aria-label="Быстрый выбор длины вставки">
+       <button type="button" class="cm-copy-pill active" data-quick-intro="0" aria-pressed="true">Вся</button>
+       <button type="button" class="cm-copy-pill" data-quick-intro="1" aria-pressed="false">1 с</button>
+       <button type="button" class="cm-copy-pill" data-quick-intro="2" aria-pressed="false">2 с</button>
+       <button type="button" class="cm-copy-pill" data-quick-intro="3" aria-pressed="false">3 с</button>
+       <button type="button" class="cm-copy-pill" data-quick-intro="5" aria-pressed="false">5 с</button>
+      </div>
+     </div>
      <label class="cm-setting-row cm-setting-toggle" id="cm-tailmix-row">
       <span class="cm-setting-label"><span data-icon="director"></span><span><strong>Добавить видеохвосты</strong><small class="cm-row-sub">Склейка с видеохвостами в конце ролика</small></span></span>
       <input id="cm-tailmix" type="checkbox" checked>

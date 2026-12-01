@@ -91,6 +91,18 @@ test('Actual FFmpeg: intro plays first with its own sound, music and tails start
  // The filter-graph fallback produces the same timeline.
  engine.mixFast=async()=>{throw Error('forced fallback');};const warn=console.warn;console.warn=()=>{};
  try{const legacy=await engine.process(request,resolve,path.join(outRoot,'legacy'));await check(path.join(outRoot,'legacy',legacy[0].name),{introSeconds:1,introTone:true,tails:true});}finally{console.warn=warn;}
+ // A long intro is cut to the chosen length (from 1 s); with several intros the limit covers the whole sequence.
+ const longIntro=path.join(outRoot,'intro-long.mp4');
+ await engine.run('ffmpeg',['-y','-f','lavfi','-i','color=c=green:s=200x100:r=30:d=4','-f','lavfi','-i','sine=frequency=300:duration=4','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-shortest',longIntro]);
+ entries.push({id:'6',name:'long.mp4',path:longIntro});
+ const short=await engine.process({...request,intros:['6'],settings:{...settings,introSeconds:1}},resolve,path.join(outRoot,'short'));
+ await check(path.join(outRoot,'short',short[0].name),{introSeconds:1,introTone:true,tails:true});
+ const shortNoTails=await engine.process({...request,intros:['6'],settings:{...settings,tailmix:false,introSeconds:1.5}},resolve,path.join(outRoot,'short-only'));
+ await check(path.join(outRoot,'short-only',shortNoTails[0].name),{introSeconds:1.5,introTone:true,tails:false});
+ const sequence=await engine.process({...request,intros:['4','6'],settings:{...settings,introSeconds:2}},resolve,path.join(outRoot,'sequence'));
+ await check(path.join(outRoot,'sequence',sequence[0].name),{introSeconds:2,introTone:true,tails:true});
+ const whole=await engine.process({...request,intros:['6'],settings:{...settings,tailmix:false,introSeconds:0}},resolve,path.join(outRoot,'whole'));
+ await check(path.join(outRoot,'whole',whole[0].name),{introSeconds:4,introTone:true,tails:false});
  await assert.rejects(engine.process({...request,intros:[]},resolve,path.join(outRoot,'missing')),/Начальная вставка/);
  const off=await engine.process({...request,settings:{...settings,intro:false,tailmix:false}},resolve,path.join(outRoot,'off'));assert.ok(Math.abs(off[0].duration-1)<.2,'intro off leaves the video unchanged');
  await fs.rm(outRoot,{recursive:true,force:true});

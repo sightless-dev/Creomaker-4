@@ -12,7 +12,7 @@ const presets = ['ultrafast','superfast','veryfast','faster','fast','medium','sl
 const M=require('../shared/media-metadata.js');
 const P=require('../shared/creo-profiles.js');
 const Verification = require('./creo-verification.cjs');
-const defaults = { ...P.defaults, mode:'clean', compression:'custom', acceleration:'auto', country:'', metadataTitle:'', metadataTopic:'', metadataLanguage:'', metadataTags:{}, nameTag:'', formats:['9:16','1:1'], scale:'crop', previewFormat:'', crf:28, preset:'ultrafast', threads:0, noise:false, bitrateEnabled:false, bitrate:12000, tailmix:true, intro:false, musicMix:true, musicNormalize:false, tailNoMusic:false, videoVolume:100, tailSeconds:60, fade:1.5, copies:1, uniqueNoise:5, hue:2, saturation:1.02, contrast:1.03, brightness:0, speed:2, flip:true, metadata:true, jpeg:95, zoom:2, rotate:1.5, blur:1, pitch:15 };
+const defaults = { ...P.defaults, mode:'clean', compression:'custom', acceleration:'auto', country:'', metadataTitle:'', metadataTopic:'', metadataLanguage:'', metadataTags:{}, nameTag:'', formats:['9:16','1:1'], scale:'crop', previewFormat:'', crf:28, preset:'ultrafast', threads:0, noise:false, bitrateEnabled:false, bitrate:12000, tailmix:true, intro:false, introSeconds:0, musicMix:true, musicNormalize:false, tailNoMusic:false, videoVolume:100, tailSeconds:60, fade:1.5, copies:1, uniqueNoise:5, hue:2, saturation:1.02, contrast:1.03, brightness:0, speed:2, flip:true, metadata:true, jpeg:95, zoom:2, rotate:1.5, blur:1, pitch:15 };
 function num(v,min,max,fallback) { const n=Number(v ?? fallback); if(!Number.isFinite(n)||n<min||n>max) throw Error(`Значение должно быть от ${min} до ${max}.`); return n; }
 function config(raw={}) {
   const s={...defaults,...raw}; delete s.encoder;s.metadataTags=M.normalize(s.metadataTags);for(const [k,max]of [['metadataTopic',1000],['metadataLanguage',80]])if(typeof s[k]!=='string'||s[k].length>max)throw Error('Некорректный бриф метаданных.');
@@ -24,10 +24,12 @@ function config(raw={}) {
   if(!Array.isArray(s.formats)||!s.formats.length||s.formats.some(f=>!formats[f]))throw Error('Выберите форматы кадра.'); s.formats=[...new Set(s.formats)];
   if(s.previewFormat&&!formats[s.previewFormat])throw Error('Неверный формат предпросмотра.');
   if(!['crop','letterbox','stretch'].includes(s.scale)||!presets.includes(s.preset))throw Error('Неверный режим масштабирования или кодирования.');
-  for(const [key,min,max] of [['crf',0,51],['threads',0,32],['bitrate',10000,15000],['tailSeconds',1,1800],['videoVolume',0,200],['fade',0,8],['copies',1,50],['uniqueNoise',0,15],['hue',0,10],['saturation',.95,1.1],['contrast',.95,1.1],['brightness',-.1,.1],['speed',0,5],['jpeg',80,100],['zoom',0,5],['rotate',0,5],['blur',0,5],['pitch',0,30]])s[key]=num(s[key],min,max,defaults[key]);
+  for(const [key,min,max] of [['crf',0,51],['threads',0,32],['bitrate',10000,15000],['tailSeconds',1,1800],['introSeconds',0,600],['videoVolume',0,200],['fade',0,8],['copies',1,50],['uniqueNoise',0,15],['hue',0,10],['saturation',.95,1.1],['contrast',.95,1.1],['brightness',-.1,.1],['speed',0,5],['jpeg',80,100],['zoom',0,5],['rotate',0,5],['blur',0,5],['pitch',0,30]])s[key]=num(s[key],min,max,defaults[key]);
   for(const [key,,min,max] of P.fields)s[key]=num(s[key],min,max,P.defaults[key]);
   for(const key of ['colorShift','pixelation','outputFps'])s[key]=Math.round(s[key]);
   if(s.outputFps&&s.outputFps<12)throw Error('Частота кадров: 0 или от 12 до 60.');
+  s.introSeconds=Math.round(s.introSeconds*10)/10;
+  if(s.introSeconds&&s.introSeconds<1)throw Error('Длина начальной вставки: 0 (целиком) или от 1 до 600 с.');
   if(!Object.hasOwn(P.tones,s.tone))throw Error('Неверное тонирование.');
   for(const key of ['threads','copies','jpeg','uniqueNoise','crf'])s[key]=Math.round(s[key]);
   for(const key of ['noise','bitrateEnabled','tailmix','intro','musicMix','musicNormalize','tailNoMusic','flip','metadata','verifyResults','signalChange'])s[key]=Boolean(s[key]);
@@ -385,16 +387,22 @@ class Engine {
     const compVf = compositionFilter(s, w, h);
     const filterChain = scale(s.scale,w,h)+',fps='+fps+',format=yuv420p,setsar=1' + (compVf !== 'null' ? ',' + compVf : '');
     const introAf = 'aresample=44100,aformat=channel_layouts=stereo,apad' + (s.signalChange ? ',' + audioSignalFilter(s) : '');
+    // introSeconds > 0 limits the whole intro sequence (from 1 s); 0 plays every selected clip in full.
+    const limit=s.introSeconds>0?s.introSeconds:Infinity;
     const clips=[];let total=0;
     for(const [index,intro] of intros.entries()){
+      if(limit-total<.5/fps)break;
       const probe=await this.probe(intro.path,signal);
       if(!probe.width||probe.image)throw Error('Начальная вставка должна быть видео.');
-      const duration=probe.videoDuration||probe.duration;
-      if(!(duration>0))throw Error('Не удалось определить длительность начальной вставки.');
+      const full=probe.videoDuration||probe.duration;
+      if(!(full>0))throw Error('Не удалось определить длительность начальной вставки.');
+      const duration=Math.min(full,limit-total),cut=duration<full-1e-3;
+      // A cut intro ends with a 40 ms audio fade so the jump to the main video does not click.
+      const af=introAf+(cut&&duration>.08?`,afade=t=out:st=${f(duration-.04)}:d=0.04`:'');
       const clip='intro-'+format+'-'+fps+'-'+index+'.mp4';
       const args=['-y','-i',intro.path];
       if(!probe.audio)args.push('-f','lavfi','-i','anullsrc=r=44100:cl=stereo');
-      args.push('-map','0:'+probe.videoIndex,'-map',probe.audio?'0:'+probe.audioIndex:'1:a:0','-vf',filterChain,'-af',introAf,'-t',f(duration),...this.codec(s),path.join(work,clip));
+      args.push('-map','0:'+probe.videoIndex,'-map',probe.audio?'0:'+probe.audioIndex:'1:a:0','-vf',filterChain,'-af',af,'-t',f(duration),...this.codec(s),path.join(work,clip));
       await run(args,`Начальная вставка ${index+1}/${intros.length} · ${target}`,duration,0,.05/intros.length);
       // Measure what was actually written so music offsets match the real intro length to the frame.
       const written=await this.probe(path.join(work,clip),signal);

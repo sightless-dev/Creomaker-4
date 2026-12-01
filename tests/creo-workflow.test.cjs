@@ -146,6 +146,9 @@ test('updater validates safe paths and applies zip update atomically without tou
 
 test('intro: setting, dry plan blocking and preset layers',()=>{
  assert.equal(config().intro,false);assert.equal(config({intro:1}).intro,true);
+ assert.equal(config().introSeconds,0,'whole intro by default');assert.equal(config({introSeconds:1}).introSeconds,1);assert.equal(config({introSeconds:2.25}).introSeconds,2.3);
+ assert.throws(()=>config({introSeconds:.5}),/вставки/);assert.throws(()=>config({introSeconds:9999}));
+ assert.equal(P.createPreset([],{name:'Short intro',settings:{...defaults,introSeconds:1},id:'ps'}).settings.introSeconds,1);
  const inputs=[{id:'v1',name:'one.mp4',duration:10}];
  const missing=P.planBatch({settings:{mode:'clean',formats:['9:16'],tailmix:false,intro:true},inputs,intros:[]});
  assert.equal(missing.blocking,true);assert.match(missing.warnings[0].text,/вставка/i);
