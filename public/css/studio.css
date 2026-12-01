@@ -679,3 +679,407 @@
 
 /* Inline styles are blocked by the app's CSP, so layout that used style="" lives here */
 #cm-apply-max-speed { width: 100%; margin-bottom: 8px; }
+
+/* ==========================================================================
+   UX pass (critic review): legible type, one heading style, visible focus,
+   in-viewer playback, inline steppers and the advanced-settings dialog.
+   ========================================================================== */
+
+/* ---------- Contrast: secondary text reads at 4.5:1 or better ---------- */
+:root,
+:root[data-theme=dark] { --text-2: #c2c2c8; --muted: #a1a1a8; --faint: #8b8b92; }
+:root[data-theme=light] { --text-2: #34343a; --muted: #5c5c64; --faint: #6c6c74; }
+
+/* ---------- Type scale: nothing below 11px ---------- */
+.rail-label { font-size: 11px; }
+.rail-badge { font-size: 10.5px; }
+kbd { font-size: 11px; line-height: 1.35; }
+.pill, .cm-badge { font-size: 11px; }
+.cm-format small, .cm-format-dim { font-size: 11px; }
+.cm-format strong { font-size: 12px; }
+.cm-row-sub { font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+.cm-file-select small { font-size: 11px; }
+.cm-verification code, #cm-log { font-size: 11px; }
+.cm-pane figcaption { font-size: 11.5px; color: var(--muted); }
+.cm-pane-result figcaption { color: var(--text-2); }
+.statusbar.cm-footer, .statusbar .cm-text-button { font-size: 11.5px; }
+.cm-quick-tip { font-size: 11.5px; }
+.hint { color: var(--muted); }
+
+/* ---------- Headings: one style for sections, one for disclosures ---------- */
+.cm-settings h3,
+.cm-settings .cm-presets h3,
+.cm-settings .cm-scale-header,
+.cm-adv-page h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cm-settings .cm-presets h3 .ui-icon { display: none; }
+.cm-presets-header { margin: 0; }
+.cm-disclosure > summary,
+.cm-fold > summary { font-size: 12.5px; font-weight: 500; color: var(--text-2); }
+.cm-disclosure > summary:hover { color: var(--text); }
+.cm-adv-sub { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: 0; text-transform: none; }
+.cm-pro-settings { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--border); }
+.cm-layers-title { margin-bottom: 4px !important; }
+
+/* ---------- Focus: the same blue ring everywhere, never confused with a selection ---------- */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#creo-view .cm-format:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.cm-scale-btn:focus-visible, .cm-style-preset:focus-visible, .cm-copy-pill:focus-visible, .cm-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.cm-file:has(:focus-visible) { box-shadow: inset 0 0 0 1px var(--focus); }
+.cm-file.active:has(:focus-visible) { box-shadow: inset 2px 0 0 var(--accent), inset 0 0 0 1px var(--focus); }
+.cm-file-select:focus-visible { outline: none; }
+
+/* ---------- Title bar: the mode switch belongs to «Монтаж» only ---------- */
+.app:not([data-view="edit"]) .tb-modes { visibility: hidden; }
+
+/* ---------- Media list: thumbnail, middle-ellipsis name, duration and size ---------- */
+.cm-file { min-height: 46px; padding: 4px 4px 4px 6px; gap: 6px; }
+.cm-file-select { display: flex; align-items: center; gap: 9px; padding: 2px; }
+.cm-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--media-bg);
+  color: var(--faint);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.cm-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cm-thumb .ui-icon { width: 16px; height: 16px; }
+.cm-file-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.cm-file-name { display: flex !important; min-width: 0; font-size: 12.5px; font-weight: 500; }
+.cm-name-head { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cm-name-tail { flex: none; white-space: nowrap; }
+.cm-file-meta { font-size: 11px !important; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cm-file .cm-badge { background: var(--surface-3); color: var(--text-2); }
+
+/* ---------- Viewer: in-place playback and a real timeline ---------- */
+.cm-stage-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.cm-stage-video[hidden] { display: none; }
+#cm-zones { z-index: 1; }
+.cm-play-btn { width: 30px; height: 30px; border-radius: 50%; background: var(--surface-3); color: var(--text); }
+.cm-play-btn:hover { background: var(--accent); color: var(--accent-text); }
+.cm-play-btn.is-playing { background: var(--accent); color: var(--accent-text); }
+.cm-play-btn .ui-icon { width: 15px; height: 15px; }
+.cm-timeline-wrap { cursor: pointer; touch-action: none; overflow: visible; }
+.cm-timeline-wrap #cm-timeline { border-radius: 3px; }
+.cm-trim-range { z-index: 1; }
+.cm-trim-range[hidden] { display: none; }
+.cm-playhead { z-index: 2; }
+.cm-playhead::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 10px;
+  height: 6px;
+  border-radius: 2px;
+  background: #fff;
+}
+.cm-trim-handle {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 12px;
+  pointer-events: auto;
+  cursor: ew-resize;
+  background: var(--accent);
+  border-radius: 3px;
+}
+.cm-trim-handle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 14px;
+  margin: -7px 0 0 -1px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.85);
+}
+.cm-trim-handle.is-in { left: -6px; }
+.cm-trim-handle.is-out { right: -6px; }
+.cm-trim-handle:hover, .is-trimming .cm-trim-handle { background: var(--accent-bright); }
+#cm-position { min-width: 13ch; font-size: 12px; color: var(--text); }
+.cm-trim-info { font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; margin-left: 6px; }
+.cm-trim-info:not([hidden]) + .cm-quick-tip { display: none; }
+.cm-trim-info:not([hidden]) { margin-left: auto; }
+.cm-mode-note { margin: 8px 0 0; font-size: 12px; }
+.cm-note { font-size: 12px; color: var(--text-2); }
+
+/* ---------- Inspector controls ---------- */
+.cm-copy-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.cm-copy-control[hidden] { display: none; }
+.cm-copy-control .cm-setting-label { font-size: 12.5px; }
+.cm-stepper {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--input);
+  overflow: hidden;
+}
+.cm-stepper .icon-button { width: 28px; height: 28px; border-radius: 0; font-size: 16px; line-height: 1; color: var(--text-2); }
+.cm-stepper .icon-button:disabled { opacity: 0.35; }
+#creo-view .cm-stepper input {
+  width: 42px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+.cm-stepper input::-webkit-inner-spin-button, .cm-stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+.cm-intro-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 10px; }
+.cm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cm-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-chip .ui-icon { width: 13px; height: 13px; flex: none; }
+.cm-chip:hover { border-color: var(--text-2); color: var(--text); }
+.cm-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.cm-chip.active .ui-icon { color: var(--accent); }
+
+#cm-bitrate-field.is-off, #cm-tail-fields.is-off { opacity: 0.5; }
+.cm-video-volume-inputs { display: flex; align-items: center; gap: 10px; }
+.cm-video-volume-inputs input[type=range] { flex: 1; min-width: 0; }
+
+/* Presets: readable names, no roman numerals, no mid-word breaks */
+.cm-style-preset strong { font-size: 12px; hyphens: none; -webkit-hyphens: none; overflow-wrap: normal; word-break: normal; line-height: 1.25; }
+.cm-profile-info { min-width: 0; }
+#cm-profile-description { margin: 8px 0 0; font-size: 12px; }
+
+/* «Дополнительные настройки»: one entry row in the panel */
+.cm-advanced-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 10px 2px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cm-advanced-open > .ui-icon, .cm-advanced-open > [data-icon] .ui-icon { width: 15px; height: 15px; color: var(--muted); }
+.cm-advanced-open-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; }
+.cm-advanced-open-text strong { font-size: 12.5px; font-weight: 500; }
+.cm-advanced-open-text small { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-advanced-chev .ui-icon { transform: rotate(-90deg); width: 14px; height: 14px; color: var(--muted); }
+.cm-advanced-open:hover .cm-advanced-open-text strong { color: var(--text); }
+.cm-advanced-open:hover { background: var(--hover); }
+
+/* Advanced settings dialog */
+.cm-advanced-modal[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(820px, calc(100vw - 32px));
+  height: min(620px, calc(100vh - 48px));
+  max-height: calc(100vh - 48px);
+  padding: 16px 18px 14px;
+  overflow: hidden;
+}
+.cm-adv-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 18px; flex: 1; min-height: 0; }
+.cm-adv-nav { display: flex; flex-direction: column; gap: 2px; padding-right: 12px; border-right: 1px solid var(--border); }
+.cm-adv-nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.cm-adv-nav button[hidden] { display: none; }
+.cm-adv-nav button .ui-icon { width: 15px; height: 15px; color: var(--muted); }
+.cm-adv-nav button:hover { background: var(--hover); color: var(--text); }
+.cm-adv-nav button.active { background: var(--surface-3); color: var(--text); font-weight: 600; }
+.cm-adv-nav button.active .ui-icon { color: var(--accent); }
+.cm-adv-pages { min-height: 0; overflow-y: auto; padding-right: 6px; }
+.cm-adv-page[hidden] { display: none; }
+.cm-adv-page .cm-setting-row { min-height: 36px; }
+.cm-adv-page .cm-fields { display: grid; gap: 2px; }
+.cm-adv-page .button-row { margin: 8px 0; align-items: center; }
+.cm-adv-page textarea { width: 100%; min-height: 0; }
+#creo-view .cm-adv-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+
+/* ---------- «С музыкой» fits the window ---------- */
+.cm-player-modal[open] { max-height: calc(100vh - 40px); overflow: auto; }
+.cm-player-box video { max-height: calc(100vh - 200px); display: block; margin: 0 auto; }
+.cm-player-modal:has(.cm-mix-panel) .cm-player-box video { max-height: max(220px, calc(100vh - 360px)); }
+.cm-player-modal:has(.cm-mix-panel) .cm-player-box { background: var(--media-bg); border-radius: var(--r); }
+.cm-mix-panel { max-height: 150px; overflow-y: auto; margin: 10px 0 6px; }
+#cm-player-meta { font-size: 12px; }
+
+/* ---------- Toasts: bottom centre, clear of the side panels' buttons ---------- */
+.cm-toast-container {
+  left: 50%;
+  right: auto;
+  bottom: calc(var(--statusbar-h) + 12px);
+  transform: translateX(-50%);
+  align-items: center;
+  width: max-content;
+  max-width: min(480px, calc(100vw - 32px));
+}
+.cm-toast { font-size: 12.5px; }
+
+/* ---------- Results ---------- */
+.cm-verification > summary,
+.cm-log-details > summary,
+.cm-plan-item > summary { list-style: none; }
+.cm-verification > summary::-webkit-details-marker,
+.cm-log-details > summary::-webkit-details-marker,
+.cm-plan-item > summary::-webkit-details-marker { display: none; }
+.cm-verification > summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; }
+.cm-verification > summary::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  opacity: 0.7;
+  transition: transform 0.15s;
+}
+.cm-verification[open] > summary::before { transform: rotate(45deg); }
+.cm-job-actions .button { background: transparent; border-color: transparent; }
+.cm-job-actions .button:hover:not(:disabled) { background: var(--hover); }
+.cm-job { display: grid; gap: 2px; }
+.cm-job strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-job-when { color: var(--muted); font-size: 11.5px; }
+.cm-output-path-text { font-size: 11.5px; }
+
+/* ---------- Narrow windows ---------- */
+@media (max-width: 1240px) {
+  .cm-preview-caption .cm-inline { font-size: 0; gap: 0; }
+  .cm-preview-caption .cm-inline select { font-size: 12px; }
+  .cm-quick-tip { display: none; }
+  #cm-play-mix kbd { display: none; }
+  .cm-format small, .cm-format-dim { display: none; }
+  #creo-view .cm-format { min-height: 46px; }
+  .cm-tail-pills .cm-copy-pill, .cm-copy-pills .cm-copy-pill { white-space: nowrap; padding-inline: 2px; }
+}
+
+/* ---------- Round-2 polish ---------- */
+/* Rail: labels fit the rail at 11px */
+.rail-btn { width: 60px; }
+.rail-btn.active::before { left: -2px; }
+.rail-label { letter-spacing: -0.01em; }
+
+/* Media list: the name gets the full width; remove button floats in on hover */
+.cm-file { position: relative; }
+.cm-file-remove {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  background: var(--surface-3);
+  box-shadow: -10px 0 10px -2px var(--hover);
+}
+.cm-file:hover .cm-file-remove, .cm-file-remove:focus-visible, .cm-file.active .cm-file-remove:focus { opacity: 1; }
+.cm-file.active:hover .cm-file-remove { box-shadow: -10px 0 10px -2px var(--surface-2); }
+.cm-file-remove:hover { background: color-mix(in srgb, var(--danger, #ef4444) 22%, var(--surface-3)); }
+.cm-name-head { min-width: 4ch; }
+.cm-file-flag { flex: none; padding: 3px; margin-right: 2px; }
+.cm-skip-tag {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-weight: 600;
+  line-height: 16px;
+}
+.cm-file.is-skipped .cm-file-select { opacity: 0.75; }
+
+/* Intro picks: a real link to the library */
+.cm-link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 26px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-bright, var(--accent));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: var(--r-sm);
+}
+.cm-link-button:hover { text-decoration: underline; text-underline-offset: 2px; }
+.cm-link-button .ui-icon { width: 13px; height: 13px; transform: rotate(-90deg); }
+
+/* Advanced dialog: compact numeric fields, nav labels never wrap */
+.cm-adv-layout { grid-template-columns: 224px minmax(0, 1fr); }
+.cm-adv-nav button { white-space: nowrap; }
+#creo-view .cm-adv-page .cm-setting-row:not(.cm-setting-toggle):not(:has(textarea)) { grid-template-columns: minmax(0, 1fr) minmax(160px, 260px); gap: 12px; }
+#creo-view .cm-adv-page .cm-setting-row > input[type=number] { justify-self: end; width: 112px; text-align: right; }
+#creo-view .cm-adv-page .cm-setting-row > select,
+#creo-view .cm-adv-page .cm-setting-row > input[type=text] { width: 100%; }
+.cm-adv-page .cm-setting-label { min-width: 0; }
+
+/* The viewer stays dark in both themes, so its caption uses fixed light text */
+.cm-pane figcaption { color: #a9a9b0; }
+.cm-pane-result figcaption { color: #d0d0d6; }

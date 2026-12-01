@@ -12,8 +12,8 @@
  </div>
  <div class="tb-center">
   <div class="cm-modes tb-modes" role="group" aria-label="Режим обработки">
-   <button type="button" data-cm-mode="clean" class="active" aria-pressed="true" title="Clean3 · форматы кадра, размытие зон, музыка и хвосты"><span data-icon="crop"></span><span>Подготовка</span></button>
-   <button type="button" data-cm-mode="unique" aria-pressed="false" title="Пакет · уникализация видео и фото со стилями и фильтрами"><span data-icon="layers"></span><span>Варианты</span></button>
+   <button type="button" data-cm-mode="clean" class="active" aria-pressed="true" title="Подготовка · форматы кадра, размытие зон, музыка и хвосты"><span data-icon="crop"></span><span>Подготовка</span></button>
+   <button type="button" data-cm-mode="unique" aria-pressed="false" title="Варианты · уникальные копии видео и фото с эффектами"><span data-icon="layers"></span><span>Варианты</span></button>
   </div>
  </div>
  <div class="tb-right">
@@ -99,12 +99,13 @@
     </div>
     <div id="cm-compare" class="cm-compare" data-view="result">
      <figure class="cm-pane cm-pane-source"><div class="cm-source-stage"><div id="cm-source-wrap" class="cm-source-wrap"><img id="cm-source-frame" alt="Исходный кадр" draggable="false"><div id="cm-crop-guide" class="cm-crop-guide" hidden></div></div></div><figcaption id="cm-source-caption">До</figcaption></figure>
-     <figure class="cm-pane cm-pane-result"><div class="cm-preview-canvas"><div id="cm-frame-wrap"><img id="cm-frame" alt="Кадр с обработкой" draggable="false"><div id="cm-zones"></div><div id="cm-drawing" hidden></div></div></div><figcaption><span id="cm-result-caption">После</span><span id="cm-preview-status" role="status"></span></figcaption></figure>
+     <figure class="cm-pane cm-pane-result"><div class="cm-preview-canvas"><div id="cm-frame-wrap"><img id="cm-frame" alt="Кадр с обработкой" draggable="false"><video id="cm-stage-video" class="cm-stage-video" playsinline preload="none" hidden></video><div id="cm-zones"></div><div id="cm-drawing" hidden></div></div></div><figcaption><span id="cm-result-caption">После</span><span id="cm-preview-status" role="status"></span></figcaption></figure>
     </div>
     <p id="cm-image-note" class="cm-note" hidden></p>
     <div class="cm-scrub" id="cm-scrub">
-     <div class="cm-timeline-wrap"><img id="cm-timeline" alt="" hidden><div id="cm-trim-range" class="cm-trim-range" aria-hidden="true"></div><div id="cm-playhead" class="cm-playhead" aria-hidden="true"></div></div>
+     <div class="cm-timeline-wrap"><img id="cm-timeline" alt="" hidden><div id="cm-trim-range" class="cm-trim-range" aria-hidden="true"><span class="cm-trim-handle is-in" data-trim="start" title="Перетащите, чтобы сдвинуть начало"></span><span class="cm-trim-handle is-out" data-trim="end" title="Перетащите, чтобы сдвинуть конец"></span></div><div id="cm-playhead" class="cm-playhead" aria-hidden="true"></div></div>
      <div class="cm-transport">
+      <button type="button" id="cm-play" class="icon-button cm-play-btn" aria-label="Воспроизвести" aria-keyshortcuts="Space" title="Воспроизвести · Пробел"><span data-icon="play"></span></button>
       <button type="button" id="cm-frame-prev" class="icon-button" aria-label="Кадр назад" data-tooltip="Кадр назад · ,"><span data-icon="chevron"></span></button>
       <input id="cm-seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Позиция предпросмотра" aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End">
       <button type="button" id="cm-frame-next" class="icon-button" aria-label="Кадр вперёд" data-tooltip="Кадр вперёд · ."><span data-icon="chevron"></span></button>
@@ -113,13 +114,15 @@
      <div id="cm-quick-montage" class="cm-quick-montage">
       <button type="button" id="cm-quick-in" class="button small quiet" title="Поставить начало фрагмента в текущей точке (клавиша I)"><span data-icon="scissors"></span>Начало здесь <kbd>I</kbd></button>
       <button type="button" id="cm-quick-out" class="button small quiet" title="Поставить конец фрагмента в текущей точке (клавиша O)"><span data-icon="scissors"></span>Конец здесь <kbd>O</kbd></button>
-      <button type="button" id="cm-quick-clear-zones" class="button small quiet" hidden><span data-icon="clear"></span>Очистить блюр</button>
-      <span class="cm-quick-tip"><span data-icon="focus"></span>Обведите область на кадре «После» для размытия</span>
+      <button type="button" id="cm-quick-clear-zones" class="button small quiet" hidden><span data-icon="clear"></span>Убрать размытие</button>
+      <span id="cm-trim-info" class="cm-trim-info" hidden></span>
+      <span class="cm-quick-tip"><span data-icon="focus"></span>Обведите область на кадре для размытия</span>
      </div>
+     <p id="cm-mode-note" class="cm-note cm-mode-note" hidden></p>
     </div>
     <details id="cm-edit-controls" class="cm-disclosure cm-edit-options"><summary><span data-icon="sliders"></span>Обрезка и размытие · точные числа и пакет</summary>
      <div class="cm-trim-row"><label>Начало, с<input id="cm-start" type="number" min="0" step="0.01" value="0"></label><button type="button" id="cm-use-start" class="button small quiet" aria-keyshortcuts="I" data-tooltip="Начало в позиции · I">Начало здесь</button><label>Конец, с<input id="cm-end" type="number" min="0.05" step="0.01" value="1"></label><button type="button" id="cm-use-end" class="button small quiet" aria-keyshortcuts="O" data-tooltip="Конец в позиции · O">Конец здесь</button><span id="cm-trim-length" class="hint"></span></div>
-     <div class="cm-zone-row"><label>Сила размытия<input id="cm-strength" type="number" min="4" max="40" value="18"></label><span id="cm-zone-count" class="hint">0 зон</span><button type="button" id="cm-clear-blur" class="button small quiet"><span data-icon="clear"></span>Очистить зоны</button></div>
+     <div class="cm-zone-row"><label>Сила размытия<input id="cm-strength" type="number" min="4" max="40" value="18"></label><span id="cm-zone-count" class="hint">0 зон</span><button type="button" id="cm-clear-blur" class="button small quiet"><span data-icon="clear"></span>Убрать размытие</button></div>
      <div class="cm-edit-actions"><button type="button" id="cm-reset-edit" class="button small quiet"><span data-icon="restore"></span>Сбросить монтаж</button><button type="button" id="cm-copy-edit" class="button small" aria-expanded="false" aria-controls="cm-copy-panel"><span data-icon="copy"></span>Применить к пакету…</button></div>
      <div id="cm-copy-panel" class="cm-copy-panel" role="group" aria-labelledby="cm-copy-title" hidden>
       <strong id="cm-copy-title">Скопировать монтаж этого файла на отмеченные видео</strong>
@@ -130,24 +133,20 @@
      </div>
      <p class="hint">Чтобы размыть участок, обведите его на кадре «После».</p>
     </details>
-    <details class="cm-original-details cm-disclosure"><summary><span data-icon="play"></span>Оригинал со звуком</summary><video id="cm-original" controls preload="metadata" playsinline></video><img id="cm-original-image" alt="Оригинальное изображение" hidden></details>
+    <details class="cm-original-details cm-disclosure" hidden><summary><span data-icon="play"></span>Оригинал со звуком</summary><video id="cm-original" controls preload="metadata" playsinline></video><img id="cm-original-image" alt="Оригинальное изображение" hidden></details>
    </div>
   </section>
 
   <section class="panel cm-settings" id="cm-settings-panel" aria-labelledby="cm-settings-title">
    <div class="panel-heading">
-    <h2 id="cm-settings-title">Экспорт</h2>
-    <span id="cm-mode-indicator" class="pill">Форматы и слои</span>
+    <h2 id="cm-settings-title">Параметры</h2>
    </div>
    <div class="cm-copy-control" id="cm-copy-control" hidden>
-    <button type="button" id="cm-copy-count" class="button" aria-haspopup="dialog" aria-controls="cm-copy-count-dialog"><span data-icon="layers"></span><span>Количество копий</span><strong id="cm-copy-value">1</strong></button>
-    <div class="cm-copy-pills" role="group" aria-label="Быстрый выбор копий">
-     <span class="hint">Быстро:</span>
-     <button type="button" class="cm-copy-pill" data-quick-copy="1">1</button>
-     <button type="button" class="cm-copy-pill" data-quick-copy="3">3</button>
-     <button type="button" class="cm-copy-pill" data-quick-copy="5">5</button>
-     <button type="button" class="cm-copy-pill" data-quick-copy="10">10</button>
-     <button type="button" class="cm-copy-pill" data-quick-copy="20">20</button>
+    <span class="cm-setting-label"><span data-icon="layers"></span><span><strong>Копий на исходник</strong><small class="cm-row-sub">Каждая копия получает свои случайные эффекты</small></span></span>
+    <div class="cm-stepper" role="group" aria-label="Количество копий">
+     <button type="button" class="icon-button" data-copy-step="-1" aria-label="Меньше копий" title="Меньше копий">−</button>
+     <input id="cm-copy-input" type="number" min="1" max="50" step="1" inputmode="numeric" value="1" aria-label="Копий на каждый исходник, от 1 до 50">
+     <button type="button" class="icon-button" data-copy-step="1" aria-label="Больше копий" title="Больше копий">+</button>
     </div>
    </div>
    <div class="cm-settings-scroll">
@@ -156,14 +155,16 @@
      <div id="cm-formats" class="cm-formats" role="group" aria-label="Выходные форматы"></div>
     </div>
     <div class="cm-tails-box" id="cm-audio-tails-box">
+     <h3 class="cm-layers-title">Слои и звук</h3>
      <label class="cm-setting-row cm-setting-toggle" id="cm-intro-row">
       <span class="cm-setting-label"><span data-icon="film"></span><span><strong>Начальная вставка</strong><small class="cm-row-sub">Ролик-заставка в начале со своим звуком, музыка начнётся после неё</small></span></span>
       <input id="cm-intro" type="checkbox">
      </label>
      <div class="cm-tail-duration-control" id="cm-intro-duration-control">
+      <div id="cm-intro-picks" class="cm-intro-picks" role="group" aria-label="Какие вставки поставить в начало"></div>
       <div class="cm-tail-duration-header">
        <label class="hint" for="cm-intro-seconds">Длина вставки · <span id="cm-intro-duration-val">целиком</span></label>
-       <label class="cm-volume"><input id="cm-intro-seconds" type="number" min="0" max="600" step="0.1" value="0" aria-label="Длина вставки в секундах, 0 — целиком">с</label>
+       <label class="cm-volume"><input id="cm-intro-seconds" type="number" min="0" max="600" step="0.1" value="" placeholder="вся" aria-label="Длина вставки в секундах, пусто — целиком">с</label>
       </div>
       <div class="cm-copy-pills" role="group" aria-label="Быстрый выбор длины вставки">
        <button type="button" class="cm-copy-pill active" data-quick-intro="0" aria-pressed="true">Вся</button>
@@ -212,19 +213,10 @@
        <input id="cm-video-volume-slider" type="range" min="0" max="200" step="1" value="100" aria-label="Громкость звука видео">
        <label class="cm-volume"><input id="cm-video-volume" type="number" min="0" max="200" step="1" value="100" aria-label="Громкость звука видео, %">%</label>
       </div>
-      <div class="cm-copy-pills" role="group" aria-label="Быстрый выбор громкости видео">
-       <button type="button" class="cm-copy-pill" data-quick-video-volume="0" aria-pressed="false">0%</button>
-       <button type="button" class="cm-copy-pill" data-quick-video-volume="50" aria-pressed="false">50%</button>
-       <button type="button" class="cm-copy-pill active" data-quick-video-volume="100" aria-pressed="true">100%</button>
-       <button type="button" class="cm-copy-pill" data-quick-video-volume="150" aria-pressed="false">150%</button>
-       <button type="button" class="cm-copy-pill" data-quick-video-volume="200" aria-pressed="false">200%</button>
-      </div>
      </div>
     </div>
     <div class="cm-scale-box" id="cm-scale-box">
-     <div class="cm-scale-header">
-      <span class="cm-setting-label"><span data-icon="crop"></span><span><strong>Заполнение кадра</strong></span></span>
-     </div>
+     <h3 class="cm-scale-header">Заполнение кадра</h3>
      <div class="cm-scale-group" role="radiogroup" aria-label="Заполнение кадра">
       <button type="button" class="cm-scale-btn active" data-scale="crop" role="radio" aria-checked="true" title="Обрезать края под формат (Crop)">
        <svg class="cm-scale-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -254,7 +246,7 @@
     </div>
     <section class="cm-presets" id="cm-preset-options" aria-labelledby="cm-presets-title" hidden>
      <div class="cm-presets-header">
-      <h3 id="cm-presets-title"><span data-icon="archive"></span>Пресеты</h3>
+      <h3 id="cm-presets-title">Пресеты</h3>
      </div>
      <div id="cm-style-presets" class="cm-style-presets" role="group" aria-label="Готовые пресеты" hidden></div>
      <p id="cm-profile-description" class="hint" aria-live="polite" hidden></p>
@@ -266,26 +258,10 @@
       <summary><span data-icon="sliders"></span>Тонкая настройка эффектов</summary>
       <div id="cm-unique-fields" class="cm-fields"></div>
       <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="flip"></span><span>Случайное отражение по горизонтали</span></span><input id="cm-flip" type="checkbox" checked></label>
-      <details id="cm-pro-settings" class="cm-disclosure cm-fold"><summary><span data-icon="ai"></span>Профессиональные эффекты</summary><div id="cm-pro-fields" class="cm-fields"></div><p class="hint" data-ui-help>Текстура смешивается с кадром в режиме мягкого света. 0 отключает эффект, гамма 1 — нейтральная. Частота кадров: 0 или 12–60. Отражение переворачивает надписи. Фильтры работают на CPU; кодирование может использовать GPU. Предпросмотр показывает эффекты, случайные параметры копий будут отличаться.</p></details>
+      <div id="cm-pro-settings" class="cm-pro-settings"><h4 class="cm-adv-sub">Профессиональные эффекты</h4><div id="cm-pro-fields" class="cm-fields"></div><p class="hint" data-ui-help>Текстура смешивается с кадром в режиме мягкого света. 0 отключает эффект, гамма 1 — нейтральная. Частота кадров: 0 или 12–60. Отражение переворачивает надписи. Фильтры работают на CPU; кодирование может использовать GPU. Предпросмотр показывает эффекты, случайные параметры копий будут отличаться.</p></div>
      </details>
     </section>
-    <details class="cm-disclosure cm-advanced" id="cm-advanced"><summary><span data-icon="sliders"></span>Дополнительные настройки</summary><div class="cm-advanced-body">
-    <details class="cm-disclosure cm-fold" id="cm-clean-extra"><summary><span data-icon="expand"></span>Кадр и длительность хвостов</summary>
-     <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="grain"></span><span>Лёгкий шум</span></span><input id="cm-noise" type="checkbox" checked></label>
-     <div class="cm-fields" id="cm-tail-fields"><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="clock"></span><span>Длина хвостов, с</span></span><input id="cm-tail-seconds" type="number" min="1" max="1800" value="60"></label><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="fade"></span><span>Затухание, с</span></span><input id="cm-fade" type="number" min="0" max="8" step="0.1" value="1.5"></label></div>
-    </details>
-    <details class="cm-fold cm-disclosure" id="cm-naming"><summary><span data-icon="tag"></span>Имена файлов</summary><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="tag"></span><span>Метка в имени</span></span><input id="cm-name-tag" type="text" maxlength="32" placeholder="Например, PT_v2" autocomplete="off"></label><p class="hint">Пример: <code id="cm-name-example"></code></p><p class="hint">Каждая задача пишет в свою папку, поэтому прошлые результаты не перезаписываются.</p></details>
-    <details class="cm-fold cm-verification-settings cm-disclosure"><summary><span data-icon="check"></span>Изменения и проверка</summary>
-     <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="waveform"></span><span>Изменять изображение и звук</span></span><input id="cm-signal-change" type="checkbox" data-cm-setting="signalChange" checked></label>
-     <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="tasks"></span><span>Проверять каждый результат</span></span><input id="cm-verify-results" type="checkbox" data-cm-setting="verifyResults" checked></label>
-     <div id="cm-verification-fields" class="cm-fields"></div>
-     <p class="hint">Для уникализации и хвостов. Авто FPS выбирает другую частоту. Отчёт сравнивает SHA-256, теги, кадры, спектр и уровни звука по выборкам.</p>
-    </details>
-    <details class="cm-metadata-settings cm-fold cm-disclosure"><summary><span data-icon="globe"></span>Метаданные и регион</summary><label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="report"></span><span>Перезаписать метаданные результата</span></span><input id="cm-metadata" type="checkbox" checked></label><div class="cm-fields"><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="globe"></span><span>Страна</span></span><select id="cm-country" aria-label="Страна метаданных"><option value="">Без региона</option><option value="PT">PT · Португалия</option><option value="BG">BG · Болгария</option><option value="CZ">CZ · Чехия</option><option value="SK">SK · Словакия</option><option value="SI">SI · Словения</option><option value="GR">GR · Греция</option></select></label><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="type"></span><span>Название</span></span><input id="cm-metadata-title" type="text" maxlength="150" placeholder="Необязательно"></label></div><button type="button" id="cm-meta-generate" class="button small"><span data-icon="repeat"></span>Сгенерировать EN</button><p id="cm-meta-status" class="hint" role="status"></p><details id="cm-meta-details" class="cm-disclosure"><summary>Все поля метаданных</summary><div id="cm-meta-fields"></div></details>
-   </details>
-    <details class="cm-gpu-settings cm-fold cm-disclosure"><summary><span data-icon="gpu"></span>Кодирование (GPU / CPU)</summary><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="gpu"></span><span>Кодировщик</span></span><select id="cm-acceleration"><option value="auto">Авто · аппаратное ускорение в приоритете</option><option value="apple">Apple · VideoToolbox (M1/M2/M3/M4/Intel)</option><option value="nvidia">NVIDIA · NVENC</option><option value="amd">AMD · AMF</option><option value="intel">Intel · Quick Sync</option><option value="cpu">Процессор · x264</option></select></label><button type="button" id="cm-detect-gpu" class="button small quiet"><span data-icon="gpu"></span>Проверить ускорение</button><p id="cm-hardware" class="hint">Кодирование и доступное декодирование — GPU. Монтажные фильтры, звук и изображения — CPU.</p></details>
-    <details class="cm-quality-details cm-fold cm-disclosure"><summary><span data-icon="chart"></span>Качество и нагрузка</summary><button type="button" id="cm-apply-max-speed" class="button small"><span data-icon="zap"></span>Включить максимальную скорость</button><div id="cm-quality" class="cm-fields"></div><label class="cm-setting-row cm-setting-toggle" id="cm-bitrate-row"><span class="cm-setting-label"><span data-icon="chart"></span><span>Фиксированный битрейт для Clean3</span></span><input id="cm-bitrate-enabled" type="checkbox"></label><label id="cm-bitrate-field" class="cm-setting-row"><span class="cm-setting-label"><span data-icon="tracker"></span><span>Битрейт, кбит/с</span></span><input id="cm-bitrate" type="number" min="10000" max="15000" step="100" value="12000"></label><p class="hint" data-ui-help>Потоки процессора: 0 — авто (все ядра для максимальной скорости). При аппаратном ускорении (Apple VideoToolbox / NVIDIA / AMD) рендеринг ускоряется в 10–20 раз.</p></details>
-   </div></details>
+    <button type="button" id="cm-advanced-open" class="cm-advanced-open" aria-haspopup="dialog" aria-controls="cm-advanced-dialog"><span data-icon="sliders"></span><span class="cm-advanced-open-text"><strong>Дополнительные настройки</strong><small id="cm-advanced-summary">Имена файлов, проверка, метаданные, кодирование</small></span><span class="cm-advanced-chev" data-icon="chevron"></span></button>
    </div>
    <div class="cm-launch">
     <div class="cm-launch-summary"><strong id="cm-estimate"></strong><span id="cm-plan-line" class="hint"></span></div>
@@ -390,7 +366,42 @@
  </div>
 
  <dialog id="cm-player-dialog" class="modal cm-player-modal" aria-labelledby="cm-player-name"><div class="dialog-heading"><h2 id="cm-player-name">Предпросмотр</h2><button type="button" id="cm-player-compare" class="button small quiet" aria-pressed="false" hidden>Показать исходник</button><button type="button" id="cm-player-close" class="icon-button" aria-label="Закрыть предпросмотр"><span data-icon="close"></span></button></div><div class="cm-player-box"><video id="cm-player" controls preload="none" playsinline hidden></video><img id="cm-player-image" alt="Готовый результат" hidden></div><p id="cm-player-meta" class="hint"></p></dialog>
- <dialog id="cm-copy-count-dialog" aria-labelledby="cm-copy-count-title"><form id="cm-copy-count-form"><h2 id="cm-copy-count-title">Количество копий</h2><label>На каждый исходник (от 1 до 50)<input id="cm-copy-count-input" type="number" min="1" max="50" step="1" inputmode="numeric" required></label><div class="button-row"><button type="submit" class="button primary">Применить</button><button type="button" id="cm-copy-count-cancel" class="button quiet">Отмена</button></div></form></dialog>
+ <dialog id="cm-advanced-dialog" class="modal cm-advanced-modal" aria-labelledby="cm-advanced-title">
+  <div class="dialog-heading"><h2 id="cm-advanced-title">Дополнительные настройки</h2><button type="button" id="cm-advanced-close" class="icon-button" aria-label="Закрыть настройки"><span data-icon="close"></span></button></div>
+  <div class="cm-adv-layout">
+   <nav class="cm-adv-nav" role="tablist" aria-orientation="vertical" aria-label="Разделы настроек">
+    <button type="button" role="tab" data-adv-tab="cm-clean-extra"><span data-icon="expand"></span>Кадр и хвосты</button>
+    <button type="button" role="tab" data-adv-tab="cm-naming"><span data-icon="tag"></span>Имена файлов</button>
+    <button type="button" role="tab" data-adv-tab="cm-verify-page"><span data-icon="check"></span>Изменения и проверка</button>
+    <button type="button" role="tab" data-adv-tab="cm-meta-page"><span data-icon="globe"></span>Метаданные и регион</button>
+    <button type="button" role="tab" data-adv-tab="cm-gpu-page"><span data-icon="gpu"></span>Кодирование</button>
+    <button type="button" role="tab" data-adv-tab="cm-quality-page"><span data-icon="chart"></span>Качество и нагрузка</button>
+   </nav>
+   <div class="cm-adv-pages">
+    <section class="cm-adv-page" id="cm-clean-extra" role="tabpanel" aria-labelledby="cm-adv-h-frame"><h3 id="cm-adv-h-frame">Кадр и хвосты</h3>
+     <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="grain"></span><span>Лёгкий шум</span></span><input id="cm-noise" type="checkbox" checked></label>
+     <div class="cm-fields" id="cm-tail-fields"><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="fade"></span><span>Затухание хвостов, с</span></span><input id="cm-fade" type="number" min="0" max="8" step="0.1" value="1.5"></label></div>
+     <p class="hint">Длительность хвостов задаётся в панели «Параметры», под переключателем «Добавить видеохвосты».</p>
+    </section>
+    <section class="cm-adv-page" id="cm-naming" role="tabpanel" aria-labelledby="cm-adv-h-names" hidden><h3 id="cm-adv-h-names">Имена файлов</h3><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="tag"></span><span>Метка в имени</span></span><input id="cm-name-tag" type="text" maxlength="32" placeholder="Например, PT_v2" autocomplete="off"></label><p class="hint">Пример: <code id="cm-name-example"></code></p><p class="hint">Каждая задача пишет в свою папку, поэтому прошлые результаты не перезаписываются.</p></section>
+    <section class="cm-adv-page cm-verification-settings" id="cm-verify-page" role="tabpanel" aria-labelledby="cm-adv-h-verify" hidden><h3 id="cm-adv-h-verify">Изменения и проверка</h3>
+     <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="waveform"></span><span>Изменять изображение и звук</span></span><input id="cm-signal-change" type="checkbox" data-cm-setting="signalChange" checked></label>
+     <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="tasks"></span><span>Проверять каждый результат</span></span><input id="cm-verify-results" type="checkbox" data-cm-setting="verifyResults" checked></label>
+     <div id="cm-verification-fields" class="cm-fields"></div>
+     <p class="hint">Для уникализации и хвостов. Авто FPS выбирает другую частоту. Отчёт сравнивает SHA-256, теги, кадры, спектр и уровни звука по выборкам.</p>
+    </section>
+    <section class="cm-adv-page cm-metadata-settings" id="cm-meta-page" role="tabpanel" aria-labelledby="cm-adv-h-meta" hidden><h3 id="cm-adv-h-meta">Метаданные и регион</h3>
+     <label class="cm-setting-row cm-setting-toggle"><span class="cm-setting-label"><span data-icon="report"></span><span>Перезаписать метаданные результата</span></span><input id="cm-metadata" type="checkbox" checked></label>
+     <div class="cm-fields"><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="globe"></span><span>Страна</span></span><select id="cm-country" aria-label="Страна метаданных"><option value="">Без региона</option><option value="PT">PT · Португалия</option><option value="BG">BG · Болгария</option><option value="CZ">CZ · Чехия</option><option value="SK">SK · Словакия</option><option value="SI">SI · Словения</option><option value="GR">GR · Греция</option></select></label><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="type"></span><span>Название</span></span><input id="cm-metadata-title" type="text" maxlength="150" placeholder="Необязательно"></label></div>
+     <div class="button-row"><button type="button" id="cm-meta-generate" class="button small"><span data-icon="repeat"></span>Сгенерировать EN</button><p id="cm-meta-status" class="hint" role="status"></p></div>
+     <h4 class="cm-adv-sub">Все поля метаданных</h4><div id="cm-meta-fields"></div>
+    </section>
+    <section class="cm-adv-page cm-gpu-settings" id="cm-gpu-page" role="tabpanel" aria-labelledby="cm-adv-h-gpu" hidden><h3 id="cm-adv-h-gpu">Кодирование</h3><label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="gpu"></span><span>Кодировщик</span></span><select id="cm-acceleration"><option value="auto">Авто · аппаратное ускорение в приоритете</option><option value="apple">Apple · VideoToolbox (M1/M2/M3/M4/Intel)</option><option value="nvidia">NVIDIA · NVENC</option><option value="amd">AMD · AMF</option><option value="intel">Intel · Quick Sync</option><option value="cpu">Процессор · x264</option></select></label><button type="button" id="cm-detect-gpu" class="button small quiet"><span data-icon="gpu"></span>Проверить ускорение</button><p id="cm-hardware" class="hint">Кодирование и доступное декодирование — GPU. Монтажные фильтры, звук и изображения — CPU.</p></section>
+    <section class="cm-adv-page cm-quality-details" id="cm-quality-page" role="tabpanel" aria-labelledby="cm-adv-h-quality" hidden><h3 id="cm-adv-h-quality">Качество и нагрузка</h3><button type="button" id="cm-apply-max-speed" class="button small"><span data-icon="zap"></span>Включить максимальную скорость</button><div id="cm-quality" class="cm-fields"></div><label class="cm-setting-row cm-setting-toggle" id="cm-bitrate-row"><span class="cm-setting-label"><span data-icon="chart"></span><span>Фиксированный битрейт</span></span><input id="cm-bitrate-enabled" type="checkbox"></label><label id="cm-bitrate-field" class="cm-setting-row"><span class="cm-setting-label"><span data-icon="tracker"></span><span>Битрейт, кбит/с</span></span><input id="cm-bitrate" type="number" min="10000" max="15000" step="100" value="12000"></label><p class="hint" data-ui-help>Потоки процессора: 0 — авто (все ядра для максимальной скорости). При аппаратном ускорении (Apple VideoToolbox / NVIDIA / AMD) рендеринг ускоряется в 10–20 раз.</p></section>
+   </div>
+  </div>
+  <div class="button-row cm-adv-actions"><span class="hint">Изменения применяются сразу и сохраняются автоматически.</span><button type="button" id="cm-advanced-done" class="button primary">Готово</button></div>
+ </dialog>
  <dialog id="cm-plan-dialog" class="modal cm-plan-modal" aria-labelledby="cm-plan-title"><div class="dialog-heading"><h2 id="cm-plan-title">План обработки</h2><button type="button" id="cm-plan-close" class="icon-button" aria-label="Закрыть план"><span data-icon="close"></span></button></div><p id="cm-plan-totals" class="cm-plan-totals"></p><ul id="cm-plan-warnings" class="cm-plan-warnings"></ul><div id="cm-plan-list" class="cm-plan-list"></div><div class="button-row cm-plan-actions"><button type="button" id="cm-plan-run" class="button primary">Обработать</button><button type="button" id="cm-plan-cancel" class="button quiet">Закрыть</button></div></dialog>
  <dialog id="cm-dir-dialog" class="modal cm-dir-modal" aria-labelledby="cm-dir-modal-title">
   <div class="dialog-heading">

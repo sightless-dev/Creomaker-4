@@ -9,7 +9,7 @@
   {id:'light',label:'Лёгкая уникализация',icon:'Ⅰ',description:'Мягкая цветокоррекция, небольшое зерно и бумажная фактура.',settings:{...base,uniqueNoise:2,hue:1,saturation:1.02,contrast:1.02,zoom:1,textureOpacity:8,vignette:10}},
   {id:'medium',label:'Средняя уникализация',icon:'Ⅱ',description:'Тёплое тонирование, виньетка, лёгкий поворот и изменение темпа.',settings:{...base,uniqueNoise:4,hue:3,saturation:1.04,contrast:1.05,zoom:2,rotate:.7,speed:1,blur:.3,gamma:1.05,vignette:25,textureOpacity:16,tone:'warm'}},
   {id:'heavy',label:'Тяжёлая уникализация',icon:'Ⅲ',description:'Холодный цвет, разделение RGB, заметная фактура и 24 кадра/с.',settings:{...base,uniqueNoise:8,hue:6,saturation:1.07,contrast:1.08,zoom:4,rotate:2,speed:3,blur:.8,pitch:4,gamma:.9,vignette:45,colorShift:2,outputFps:24,textureOpacity:25,tone:'cool'}},
-  {id:'hardcore',label:'ABSOLUTE HARDCORE',icon:'Ⅳ',description:'Экспериментальная стилизация: монохром, крупное зерно, пикселизация, 18 кадров/с. Мелкий текст и голос заметно меняются.',settings:{...base,uniqueNoise:12,hue:8,saturation:1.1,contrast:1.1,zoom:5,rotate:4,speed:5,blur:1.5,pitch:8,gamma:.8,vignette:65,colorShift:5,pixelation:4,outputFps:18,textureOpacity:35,tone:'mono'}}
+  {id:'hardcore',label:'Максимальная уникализация',icon:'Ⅳ',description:'Экспериментальная стилизация: монохром, крупное зерно, пикселизация, 18 кадров/с. Мелкий текст и голос заметно меняются.',settings:{...base,uniqueNoise:12,hue:8,saturation:1.1,contrast:1.1,zoom:5,rotate:4,speed:5,blur:1.5,pitch:8,gamma:.8,vignette:65,colorShift:5,pixelation:4,outputFps:18,textureOpacity:35,tone:'mono'}}
  ];
 
  /* ---------- Compression profiles (values from HandBrake's built-in presets) ----------
@@ -47,7 +47,7 @@
   const targets=clean?(Array.isArray(s.formats)?s.formats.filter(f=>formats[f]):[]):Array.from({length:Math.max(0,Math.round(Number(s.copies)||0))},(_,i)=>i+1);
   for(const m of inputs||[]){
    const image=isImage(m);
-   if(clean&&image){items.push({id:m.id,name:m.name,image,skipped:'Изображение: Clean3 работает только с видео',outputs:[]});continue;}
+   if(clean&&image){items.push({id:m.id,name:m.name,image,skipped:'Фото: «Подготовка» работает только с видео',outputs:[]});continue;}
    const e=edits[m.id],dur=Number(m.duration)||0;let length=image?0:dur;
    if(clean&&e&&Number.isFinite(e.start)&&Number.isFinite(e.end))length=Math.max(0,e.end-e.start);
    if(clean&&s.tailmix)length+=Number(s.tailSeconds)||0;
@@ -56,7 +56,7 @@
   }
   const included=items.filter(i=>!i.skipped),skipped=items.filter(i=>i.skipped);
   if(clean&&!targets.length)warnings.push({level:'error',text:'Выберите хотя бы один формат.'});
-  if(!included.length)warnings.push({level:'error',text:skipped.length?'В пакете нет видео для Clean3. Переключитесь на «Варианты» или выберите видео.':'Отметьте исходники для обработки.'});
+  if(!included.length)warnings.push({level:'error',text:skipped.length?'В пакете нет видео для «Подготовки». Переключитесь на «Варианты» или отметьте видео.':'Отметьте исходники для обработки.'});
   if(included.length>200)warnings.push({level:'error',text:'Не более 200 исходников в одной задаче.'});
   if(clean&&s.intro&&!intros.length)warnings.push({level:'error',text:'Начальная вставка включена, но не выбрана. Выберите вставку в медиатеке или выключите её.'});
   if(clean&&s.tailmix&&!tails.length)warnings.push({level:'error',text:'Хвосты включены, но не выбраны. Выберите хвосты или выключите их.'});
