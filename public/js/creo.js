@@ -14,7 +14,7 @@
  const rank=s=>terminal.has(s)?2:s==='running'?1:0;
  /* Video layers stored as ordered id lists (tails at the end, intros at the start); audio layers carry a volume. */
  const idKinds=new Set(['tails','intros']);
- const blankWorkspace=()=>({settings:{...initial},selected:[],tails:[],intros:[],music:[],tailMusic:[],edits:{},userPresets:[]});
+ const blankWorkspace=()=>({settings:{...initial},selected:[],tails:[],intros:[],music:[],tailMusic:[],edits:{},userPresets:[],hiddenInputs:[],hiddenSelected:[]});
  let platform='win32',libraryRefresh;
  let token=null,opening=null,loaded=false,source=null,media=[],jobs=[],workspace=blankWorkspace(),current=null,selectedJob=null,saveTimer,previewSerial=0,busy=false,drag=null,visible=false,available=true;
  let frameReady=false,previewQueue=Promise.resolve(),previewTimer,importTask=null,uploadController=null,settingsDirty=false,presetFormMode=null;
@@ -31,6 +31,7 @@
   const step=Number(t.getAttribute('step'))||1,min=t.min===''?-Infinity:Number(t.min),max=t.max===''?Infinity:Number(t.max),dec=(String(step).split('.')[1]||'').length;
   const next=Math.min(max,Math.max(min,Math.round(((Number(t.value)||0)+(e.key==='ArrowUp'?step:-step))/step)*step));t.value=next.toFixed(dec);
   t.dispatchEvent(new Event('input',{bubbles:true}));t.dispatchEvent(new Event('change',{bubbles:true}));});
+ const showFirstClip=()=>{const list=visibleInputs().filter(m=>!m.missing),first=list.find(m=>workspace.selected.includes(m.id)&&!(workspace.settings.mode==='clean'&&isImage(m)))||list.find(m=>!(workspace.settings.mode==='clean'&&isImage(m)));if(first)selectFile(first.id).catch(()=>{});};
  let activeToast = null;
  function showToast(text, error = false) {
   const container = $('cm-toasts');
@@ -42,7 +43,7 @@
    activeToast.setAttribute('role', error ? 'alert' : 'status');activeToast.dataset.progress = isProgress ? '1' : '';
    const iconBox = activeToast.querySelector('.cm-toast-icon');if (iconBox) iconBox.innerHTML = icon(error ? 'alert' : 'info');
    const body = activeToast.querySelector('.cm-toast-body');if (body) body.textContent = text;
-   activeToast.restartTimer?.(error ? 6500 : 4500);
+   activeToast.restartTimer?.(error ? 6500 : 3500);
    return;
   }
   if (activeToast && activeToast.isConnected && !activeToast.classList.contains('is-leaving')) {
@@ -51,7 +52,7 @@
    if (prevText === text || (isProgress && isSameKind)) {
     const body = activeToast.querySelector('.cm-toast-body');
     if (body) body.textContent = text;
-    activeToast.restartTimer?.(error ? 6500 : 4500);
+    activeToast.restartTimer?.(error ? 6500 : 3500);
     return;
    }
   }
@@ -83,9 +84,12 @@
   });
   toast.addEventListener('mouseenter', () => clearTimeout(timer));
   toast.addEventListener('mouseleave', () => startTimer(2500));
-  startTimer(error ? 6500 : 4500);
+  startTimer(error ? 6500 : 3500);
   container.appendChild(toast);
   activeToast = toast;
+ }
+ function dismissToasts(re) {
+  for (const t of [...($('cm-toasts')?.children || [])]) if (re.test(t.querySelector('.cm-toast-body')?.textContent || '')) t.dismiss ? t.dismiss() : t.remove();
  }
  function clearToast() {
   activeToast?.dismiss?.();
@@ -126,7 +130,7 @@
  function save(){settingsDirty=true;clearTimeout(saveTimer);setSaved('Сохраняем…');saveTimer=setTimeout(()=>persist().catch(e=>status('Настройки не сохранены: '+e.message,true)),450);}
  function setSaved(text,error=false){$('cm-saved').textContent=text;$('cm-saved').classList.toggle('error',error);}
  async function persist(){clearTimeout(saveTimer);try{await workspaceStore.setting('creoWorkspace',structuredClone(workspace));}catch(e){setSaved('Не сохранено',true);throw e;}settingsDirty=false;setSaved('Сохранено');}
- const snapshot=()=>({settings:workspace.settings,selected:workspace.selected,tails:workspace.tails,intros:workspace.intros,music:workspace.music,tailMusic:workspace.tailMusic,edits:workspace.edits,hiddenInputs:workspace.hiddenInputs||[]});
+ const snapshot=()=>({settings:workspace.settings,selected:workspace.selected,tails:workspace.tails,intros:workspace.intros,music:workspace.music,tailMusic:workspace.tailMusic,edits:workspace.edits,hiddenInputs:workspace.hiddenInputs||[],hiddenSelected:workspace.hiddenSelected||[]});
  /** Records the state BEFORE a change. Repeated keyboard nudges with the same key within 1.5 s form one undo step. */
  function checkpoint(label,key=''){if($('cm-run-feedback')?.textContent)runFeedback();const now=Date.now();if(key&&lastCheckpoint.key===key&&now-lastCheckpoint.time<1500){lastCheckpoint.time=now;return;}lastCheckpoint={key,time:now};history.push(label,snapshot());updateUndo();}
  function updateUndo(){const b=$('cm-undo');b.disabled=!history.size||busyEditing();const label=history.peek();b.setAttribute('aria-label',label?'Отменить: '+label:'Отменить последнее изменение');b.dataset.tooltip=(label?'Отменить: '+label:'Нечего отменять')+' · Ctrl+Z';}
@@ -808,7 +812,7 @@
    history.clear();loaded=true;$('cm-ffmpeg').textContent=available?'FFmpeg готов · локально':'FFmpeg не найден';linkFiles=!!catalog.linkFiles;outputMode=catalog.outputMode||'folder';updateOutputDirUI(catalog.outputRoot,catalog.defaultOutputRoot,catalog.isCustomOutput);
    settingsHTML();renderFiles();renderLibrary();updateMode();renderActive();renderJobs();$('cm-cancel').disabled=!busy;updateUndo();if(visible)events();
    // Reopening the app shows a clip right away instead of an empty viewer over a full batch.
-   if(!current){const list=visibleInputs().filter(m=>!m.missing),first=list.find(m=>workspace.selected.includes(m.id)&&!(workspace.settings.mode==='clean'&&isImage(m)))||list.find(m=>!(workspace.settings.mode==='clean'&&isImage(m)));if(first)selectFile(first.id).catch(()=>{});}
+   if(!current)showFirstClip();
    status(!available?'FFmpeg не найден. Запустите CreoMaker через файл запуска.':dropped.length?'Повреждённые пресеты не загружены ('+dropped.map(d=>d.name).join(', ')+'). Остальные настройки восстановлены.':'',!available||!!dropped.length);
   })().catch(e=>{loaded=false;throw e;}).finally(()=>{opening=null;});return opening;}
  function setVisible(value){visible=value;if(!value){previewSerial++;frameReady=false;clearTimeout(previewTimer);stopInlineAudio();resetStageVideo();for(const id of ['cm-player-dialog','cm-plan-dialog','cm-advanced-dialog','cm-confirm-dialog'])if($(id)?.open)$(id).close();$('cm-original').pause();$('cm-player').pause();source?.close();source=null;}}
@@ -862,6 +866,7 @@
   if(e.target.closest('[data-relink-file]'))return relink(id);
   if(e.target.closest('[data-remove-file]')){
    checkpoint('удаление файла');
+   workspace.hiddenSelected=(workspace.hiddenSelected||[]).filter(v=>v!==id).concat(workspace.selected.includes(id)?[id]:[]);
    workspace.hiddenInputs=[...new Set([...(workspace.hiddenInputs||[]),id])];
    workspace.selected=workspace.selected.filter(v=>v!==id);
    if(current?.id===id){
@@ -1066,8 +1071,11 @@
   status('⚡ Включён режим максимальной скорости: GPU-ускорение (авто) · ultrafast · все ядра · CRF 28');
  });
  on('cm-detect-gpu','click',async()=>{$('cm-detect-gpu').disabled=true;status('Проверяем аппаратное ускорение коротким тестом…');try{const h=await api('hardware');const readable=h.available.map(a=>a==='h264_videotoolbox'?'Apple VideoToolbox':a==='h264_nvenc'?'NVIDIA NVENC':a==='h264_amf'?'AMD AMF':a==='h264_qsv'?'Intel QSV':a);$('cm-hardware').textContent=readable.length?'Доступно: '+readable.join(', '):'Аппаратный кодировщик недоступен · CPU (x264)';status('Проверка завершена: '+(readable[0]||'CPU'));}finally{$('cm-detect-gpu').disabled=false;}});
- on('cm-empty-list','click',async()=>{if(busy||importTask)throw Error('Дождитесь обработки или загрузки.');checkpoint('скрытие списка');workspace.hiddenInputs=media.filter(m=>m.kind==='inputs').map(m=>m.id);workspace.selected=[];current=null;previewSerial++;clearTimeout(previewTimer);$('cm-original').pause();$('cm-original').removeAttribute('src');$('cm-selected-name').textContent='Выберите исходник';await persist();renderFiles();updateStage();status('Список очищен. Файлы остались в локальной библиотеке — их можно вернуть.');});
- const restore=async()=>{checkpoint('возврат списка');workspace.hiddenInputs=[];await persist();renderFiles();updateStage();status('Исходники снова показаны. Отметьте нужные для обработки.');};
+ on('cm-empty-list','click',async()=>{if(busy||importTask)throw Error('Дождитесь обработки или загрузки.');checkpoint('скрытие списка');workspace.hiddenSelected=[...new Set([...(workspace.hiddenSelected||[]).filter(id=>(workspace.hiddenInputs||[]).includes(id)),...workspace.selected])];workspace.hiddenInputs=media.filter(m=>m.kind==='inputs').map(m=>m.id);workspace.selected=[];current=null;previewSerial++;clearTimeout(previewTimer);$('cm-original').pause();$('cm-original').removeAttribute('src');$('cm-selected-name').textContent='Выберите исходник';await persist();renderFiles();updateStage();status('Список очищен. Файлы остались в локальной библиотеке — их можно вернуть.');});
+ const restore=async()=>{checkpoint('возврат списка');const back=(workspace.hiddenInputs||[]).filter(id=>refs.has(id)),marks=new Set(workspace.hiddenSelected||[]),picked=back.filter(id=>marks.has(id)&&!workspace.selected.includes(id));
+  workspace.selected=[...workspace.selected,...picked];workspace.hiddenInputs=[];workspace.hiddenSelected=[];dismissToasts(/^(Файл убран|Список очищен)/);await persist();renderFiles();updateStage();if(!current)showFirstClip();
+  const n=back.length,head=n===1?'Файл возвращён в список':plural(n,'файл','файла','файлов')+' возвращены в список';
+  status(!n?'Убранных файлов нет.':picked.length===n?head+' и снова в пакете.':!picked.length?head+'. Отметьте нужные для обработки.':head+', прежние отметки восстановлены.');};
  on('cm-restore-list','click',restore);
  on('cm-retry-job','click',async()=>{const request=await api('job-request?id='+encodeURIComponent(selectedJob));const j=await api('jobs',{method:'POST',data:request,query:busy?'?queue=1':''});selectedJob=j.id;jobEvent(j);status(j.status==='queued'?'Повтор задачи добавлен в очередь.':'Задача повторно запущена с сохранёнными параметрами.');});
  on('cm-reuse-job','click',reuseJob);
@@ -1097,7 +1105,7 @@
    status('Задача удалена из списка.');
   }catch(e){status('Не удалось удалить задачу: '+e.message,true);}
  });
- on('cm-results','click',e=>{const src=e.target.closest('[data-open-source]');if(src){const id=src.dataset.openSource;workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(v=>v!==id);save();window.CreoShell?.showView('edit');renderFiles();$('cm-files').querySelector(`[data-media-id="${id}"]`)?.scrollIntoView({block:'nearest'});return selectFile(id,{showEditor:true});}
+ on('cm-results','click',e=>{const src=e.target.closest('[data-open-source]');if(src){const id=src.dataset.openSource;if((workspace.hiddenInputs||[]).includes(id)&&(workspace.hiddenSelected||[]).includes(id)&&!workspace.selected.includes(id))workspace.selected.push(id);workspace.hiddenSelected=(workspace.hiddenSelected||[]).filter(v=>v!==id);workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(v=>v!==id);save();window.CreoShell?.showView('edit');renderFiles();$('cm-files').querySelector(`[data-media-id="${id}"]`)?.scrollIntoView({block:'nearest'});return selectFile(id,{showEditor:true});}
   const r=e.target.closest('[data-reveal-output]');if(r){const j=jobs.find(x=>x.id===selectedJob),dir=(j?.outputDir||'').replace(/[\\/]+$/,''),sep=window.creoDesktop?.platform==='win32'?'\\':'/';if(!dir)return;if(window.creoDesktop?.revealPath)window.creoDesktop.revealPath(dir+sep+r.dataset.revealOutput);else window.creoDesktop?.openPath?.(dir);return;}
   const b=e.target.closest('[data-preview-output]');if(!b)return;const name=b.dataset.previewOutput;openPlayer({url:outputURL(selectedJob,name),name,image:/\.(png|jpg|jpeg|webp|bmp|tiff)$/i.test(name),source:b.dataset.source&&refs.has(b.dataset.source)?b.dataset.source:null});});
  /* Player: result ↔ source toggle keeps the playback position for a direct comparison. */

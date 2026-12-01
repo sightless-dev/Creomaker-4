@@ -133,7 +133,7 @@
      </div>
      <p class="hint">Чтобы размыть участок, обведите его на кадре «После».</p>
     </details>
-    <details class="cm-original-details cm-disclosure" hidden><summary><span data-icon="play"></span>Оригинал со звуком</summary><video id="cm-original" controls preload="metadata" playsinline></video><img id="cm-original-image" alt="Оригинальное изображение" hidden></details>
+    <details class="cm-original-details cm-disclosure" hidden><summary><span data-icon="play"></span>Оригинал со звуком</summary><video id="cm-original" controls controlslist="nodownload noplaybackrate noremoteplayback" disablepictureinpicture preload="metadata" playsinline></video><img id="cm-original-image" alt="Оригинальное изображение" hidden></details>
    </div>
   </section>
 
@@ -366,7 +366,7 @@
  </div>
  </div>
 
- <dialog id="cm-player-dialog" class="modal cm-player-modal" aria-labelledby="cm-player-name"><div class="dialog-heading"><h2 id="cm-player-name">Предпросмотр</h2><button type="button" id="cm-player-compare" class="button small quiet" aria-pressed="false" hidden>Показать исходник</button><button type="button" id="cm-player-close" class="icon-button" aria-label="Закрыть предпросмотр"><span data-icon="close"></span></button></div><div class="cm-player-box"><video id="cm-player" controls preload="none" playsinline hidden></video><img id="cm-player-image" alt="Готовый результат" hidden></div><p id="cm-player-meta" class="hint"></p></dialog>
+ <dialog id="cm-player-dialog" class="modal cm-player-modal" aria-labelledby="cm-player-name"><div class="dialog-heading"><h2 id="cm-player-name">Предпросмотр</h2><button type="button" id="cm-player-compare" class="button small quiet" aria-pressed="false" hidden>Показать исходник</button><button type="button" id="cm-player-close" class="icon-button" aria-label="Закрыть предпросмотр"><span data-icon="close"></span></button></div><div class="cm-player-box"><video id="cm-player" controls controlslist="nodownload noplaybackrate noremoteplayback" disablepictureinpicture preload="none" playsinline hidden></video><img id="cm-player-image" alt="Готовый результат" hidden></div><p id="cm-player-meta" class="hint"></p></dialog>
  <dialog id="cm-advanced-dialog" class="modal cm-advanced-modal" aria-labelledby="cm-advanced-title">
   <div class="dialog-heading"><h2 id="cm-advanced-title">Дополнительные настройки</h2><button type="button" id="cm-advanced-close" class="icon-button" aria-label="Закрыть настройки"><span data-icon="close"></span></button></div>
   <div class="cm-adv-layout">

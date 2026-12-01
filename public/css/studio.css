@@ -1214,3 +1214,8 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-of
 /* Media header at narrow widths: «2 из 3» instead of a bare number */
 .cm-count-total { display: none; }
 @media (max-width: 1240px) { .cm-count-total { display: inline; } }
+
+/* Mix preview: the mixer owns the volume, so the video's own mute/volume controls are hidden there. */
+.cm-player-modal:has(.cm-mix-panel) video::-webkit-media-controls-mute-button,
+.cm-player-modal:has(.cm-mix-panel) video::-webkit-media-controls-volume-slider,
+.cm-player-modal:has(.cm-mix-panel) video::-webkit-media-controls-volume-control-container { display: none !important; }
