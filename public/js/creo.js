@@ -984,7 +984,7 @@
   const b=e.target.closest('[data-preview-output]');if(!b)return;const name=b.dataset.previewOutput;openPlayer({url:outputURL(selectedJob,name),name,image:/\.(png|jpg|jpeg|webp|bmp|tiff)$/i.test(name),source:b.dataset.source&&refs.has(b.dataset.source)?b.dataset.source:null});});
  /* Player: result ↔ source toggle keeps the playback position for a direct comparison. */
  let playerState=null;
- function openPlayer({url,name,image=false,audio=false,volume=1,source=null}){stopInlineAudio();stopMix();playerState={url,name,image,source,showingSource:false};$('cm-player').classList.toggle('cm-audio',audio);$('cm-player-name').textContent=name;$('cm-player-compare').hidden=!source;$('cm-player-compare').setAttribute('aria-pressed','false');$('cm-player-compare').textContent='Показать исходник';$('cm-player-meta').textContent=source?'Результат · исходник: '+(refs.get(source)?.name||''):'';showMedia(url,image,volume);if(!$('cm-player-dialog').open)$('cm-player-dialog').showModal();}
+ function openPlayer({url,name,image=false,audio=false,volume=1,source=null}){stopInlineAudio();stopMix();$('cm-original').pause();playerState={url,name,image,source,showingSource:false};$('cm-player').classList.toggle('cm-audio',audio);$('cm-player-name').textContent=name;$('cm-player-compare').hidden=!source;$('cm-player-compare').setAttribute('aria-pressed','false');$('cm-player-compare').textContent='Показать исходник';$('cm-player-meta').textContent=source?'Результат · исходник: '+(refs.get(source)?.name||''):'';showMedia(url,image,volume);if(!$('cm-player-dialog').open)$('cm-player-dialog').showModal();}
  function showMedia(url,image,volume=1,at=0){if(image){$('cm-player').pause();$('cm-player').hidden=true;$('cm-player-image').src=url;$('cm-player-image').hidden=false;return;}$('cm-player-image').hidden=true;$('cm-player').volume=volume;$('cm-player').src=url;$('cm-player').hidden=false;if(at)$('cm-player').addEventListener('loadedmetadata',()=>{$('cm-player').currentTime=Math.min(at,$('cm-player').duration||at);},{once:true});$('cm-player').play().catch(()=>{});}
  on('cm-player-compare','click',()=>{if(!playerState?.source)return;const s=playerState,at=$('cm-player').hidden?0:$('cm-player').currentTime,srcMedia=refs.get(s.source);s.showingSource=!s.showingSource;
   if(s.showingSource)showMedia(mediaURL(s.source),isImage(srcMedia),1,at);else showMedia(s.url,s.image,1,at);
@@ -1005,13 +1005,15 @@
   if(!mix)return;
   for(const t of mix.tracks){try{t.el.pause();t.el.removeAttribute('src');t.el.load();t.node.disconnect();t.gain.disconnect();}catch{}}
   $('cm-mix-panel')?.remove();mix=null;
+  // Belt and braces: with the context suspended no routed track can keep sounding after the player closes.
+  mixCtx?.suspend().catch(()=>{});
  }
  function selectedMixTracks(){return workspace.settings.musicMix?(workspace.music||[]).filter(t=>refs.has(t.id)).map(t=>({id:t.id,kind:'music',volume:t.volume??8})):[];}
  function openMixPreview(list=selectedMixTracks()){
   const src=mixSourceMedia();
   if(!src){status('Добавьте видео в разделе «Монтаж», чтобы послушать музыку вместе с ним.',true);return;}
   if(!list.length){status(workspace.settings.musicMix?'Отметьте музыку в Медиатеке: в экспорт попадут отмеченные треки.':'Фоновое аудио выключено. Включите «Наложить фоновое аудио», чтобы добавить музыку к ролику.',true);return;}
-  stopInlineAudio();stopMix();
+  stopInlineAudio();stopMix();$('cm-original').pause();
   const e=workspace.edits[src.id]||{},start=Math.max(0,Number(e.start)||0),end=Number(e.end)>start?Number(e.end):0;
   try{mixCtx??=new AudioContext();mixCtx.resume().catch(()=>{});}catch{status('Звуковая система недоступна для предпрослушивания.',true);return;}
   mix={source:src.id,start,end,tracks:list.map(t=>{const el=new Audio(mediaURL(t.id));el.loop=true;el.preload='auto';const node=mixCtx.createMediaElementSource(el),gain=mixCtx.createGain();gain.gain.value=mixGain(t.volume);node.connect(gain).connect(mixCtx.destination);return {...t,el,node,gain,name:refs.get(t.id)?.name||'Трек'};})};
@@ -1076,6 +1078,9 @@
   workspace.userPresets=P.updatePreset(workspace.userPresets,p.id,workspace.settings,p.library?layers():undefined);renderPresets();try{await persist();status('Пресет «'+p.name+'» обновлён.');}catch(e){status('Пресет обновлён, но не сохранён на устройстве: '+e.message,true);}});
  on('cm-preset-delete','click',async()=>{const p=workspace.userPresets.find(x=>x.id===workspace.activePreset);if(!p)return;if(!await askConfirm('Удалить пресет «'+p.name+'»?','Текущие настройки и прошлые результаты не изменятся.','Удалить',true))return;
   workspace.userPresets=P.deletePreset(workspace.userPresets,p.id);workspace.activePreset=undefined;renderPresets();try{await persist();status('Пресет удалён.');}catch(e){status('Пресет удалён, но изменение не сохранено: '+e.message,true);}});
+ /* Every hidden player falls silent: collapsing «Оригинал со звуком» pauses it, and so does leaving the view. */
+ document.querySelector('.cm-original-details')?.addEventListener('toggle',e=>{if(!e.target.open)$('cm-original').pause();});
+ function stopPlayback({keepLibrary=false}={}){if(!keepLibrary)stopInlineAudio();$('cm-original').pause();if($('cm-player-dialog').open)$('cm-player-dialog').close();else stopMix();}
  on('cm-original','error',()=>status('Браузер не воспроизводит этот контейнер. Покадровый предпросмотр и обработка через FFmpeg доступны.',true));
  window.addEventListener('beforeunload',e=>{if(settingsDirty||importTask){e.preventDefault();e.returnValue='';}});
 
@@ -1145,6 +1150,6 @@
   }
  });
 
- window.CreoMaker={open,setVisible,close,refreshLibrary};
+ window.CreoMaker={open,setVisible,close,refreshLibrary,stopPlayback};
 })();
 
