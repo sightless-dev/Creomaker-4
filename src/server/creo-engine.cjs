@@ -12,7 +12,7 @@ const presets = ['ultrafast','superfast','veryfast','faster','fast','medium','sl
 const M=require('../shared/media-metadata.js');
 const P=require('../shared/creo-profiles.js');
 const Verification = require('./creo-verification.cjs');
-const defaults = { ...P.defaults, mode:'clean', compression:'custom', acceleration:'auto', country:'', metadataTitle:'', metadataTopic:'', metadataLanguage:'', metadataTags:{}, nameTag:'', formats:['9:16','1:1'], scale:'crop', previewFormat:'', crf:28, preset:'ultrafast', threads:0, noise:false, bitrateEnabled:false, bitrate:12000, tailmix:true, intro:false, musicMix:true, musicNormalize:false, videoVolume:100, tailSeconds:60, fade:1.5, copies:1, uniqueNoise:5, hue:2, saturation:1.02, contrast:1.03, brightness:0, speed:2, flip:true, metadata:true, jpeg:95, zoom:2, rotate:1.5, blur:1, pitch:15 };
+const defaults = { ...P.defaults, mode:'clean', compression:'custom', acceleration:'auto', country:'', metadataTitle:'', metadataTopic:'', metadataLanguage:'', metadataTags:{}, nameTag:'', formats:['9:16','1:1'], scale:'crop', previewFormat:'', crf:28, preset:'ultrafast', threads:0, noise:false, bitrateEnabled:false, bitrate:12000, tailmix:true, intro:false, musicMix:true, musicNormalize:false, tailNoMusic:false, videoVolume:100, tailSeconds:60, fade:1.5, copies:1, uniqueNoise:5, hue:2, saturation:1.02, contrast:1.03, brightness:0, speed:2, flip:true, metadata:true, jpeg:95, zoom:2, rotate:1.5, blur:1, pitch:15 };
 function num(v,min,max,fallback) { const n=Number(v ?? fallback); if(!Number.isFinite(n)||n<min||n>max) throw Error(`Значение должно быть от ${min} до ${max}.`); return n; }
 function config(raw={}) {
   const s={...defaults,...raw}; delete s.encoder;s.metadataTags=M.normalize(s.metadataTags);for(const [k,max]of [['metadataTopic',1000],['metadataLanguage',80]])if(typeof s[k]!=='string'||s[k].length>max)throw Error('Некорректный бриф метаданных.');
@@ -30,7 +30,7 @@ function config(raw={}) {
   if(s.outputFps&&s.outputFps<12)throw Error('Частота кадров: 0 или от 12 до 60.');
   if(!Object.hasOwn(P.tones,s.tone))throw Error('Неверное тонирование.');
   for(const key of ['threads','copies','jpeg','uniqueNoise','crf'])s[key]=Math.round(s[key]);
-  for(const key of ['noise','bitrateEnabled','tailmix','intro','musicMix','musicNormalize','flip','metadata','verifyResults','signalChange'])s[key]=Boolean(s[key]);
+  for(const key of ['noise','bitrateEnabled','tailmix','intro','musicMix','musicNormalize','tailNoMusic','flip','metadata','verifyResults','signalChange'])s[key]=Boolean(s[key]);
   s.videoVolume=Math.round(s.videoVolume);
   // The web integration intentionally has no random/single media-selection modes.
   s.tailMode='all';s.musicMode='all';return s;
@@ -102,10 +102,18 @@ function videoGain(settings) {
 /* Music loudness: when enabled every track is first brought to one EBU R128 level (-14 LUFS, the usual
    streaming target), so quiet and loud tracks sound alike; the per-track volume is then applied on top. */
 const musicLoudnorm = 'loudnorm=I=-14:TP=-1:LRA=11,aresample=44100';
-function musicFilter(settings, duration, volume, delay = 0) {
+function musicFilter(settings, duration, volume, delay = 0, fadeOut = 0) {
   return `aresample=44100,aformat=channel_layouts=stereo,atrim=duration=${f(duration)},asetpts=PTS-STARTPTS`
     + (settings.musicNormalize ? ',' + musicLoudnorm + ',aformat=channel_layouts=stereo' : '')
-    + `,volume=${f(volume)}` + (delay ? `,adelay=${delay}|${delay}` : '');
+    + `,volume=${f(volume)}` + (fadeOut > 0 ? `,afade=t=out:st=${f(Math.max(0, duration - fadeOut))}:d=${f(fadeOut)}` : '')
+    + (delay ? `,adelay=${delay}|${delay}` : '');
+}
+
+/* "No music on tails": overlays stop where the tails begin, so the tails keep only their own sound.
+   Returns how long the main music plays and how it fades out (with the clip's own fade). */
+function musicSpan(settings, duration, tailSeconds, fade) {
+  const quietTail = Boolean(settings.tailNoMusic && tailSeconds > 0);
+  return quietTail ? { duration, fadeOut: fade || 0, tailMusic: false } : { duration: duration + tailSeconds, fadeOut: 0, tailMusic: true };
 }
 
 function audioSignalFilter(settings) {
@@ -257,7 +265,7 @@ class Engine {
   async process(request,resolveMedia,outDir,{signal,reportDir,onUpdate=()=>{}}={}) {
     const s=config(request.settings),inputs=request.inputs.map(resolveMedia);if(!inputs.length||inputs.length>200)throw Error('Добавьте от 1 до 200 файлов.');
     if(s.mode==='clean'&&inputs.some(i=>!videoExts.includes(path.extname(i.path).toLowerCase())))throw Error('Clean3 принимает только видео.');
-    const tails=(request.tails||[]).map(resolveMedia),music=s.musicMix?(request.music||[]).map(t=>({...resolveMedia(t.id),volume:num(t.volume,0,200,8)/100})):[],tailMusic=s.tailmix&&s.musicMix?(request.tailMusic||[]).map(t=>({...resolveMedia(t.id),volume:num(t.volume,0,200,8)/100})):[];
+    const tails=(request.tails||[]).map(resolveMedia),music=s.musicMix?(request.music||[]).map(t=>({...resolveMedia(t.id),volume:num(t.volume,0,200,8)/100})):[],tailMusic=s.tailmix&&s.musicMix&&!s.tailNoMusic?(request.tailMusic||[]).map(t=>({...resolveMedia(t.id),volume:num(t.volume,0,200,8)/100})):[];
     if(s.mode==='clean'&&s.tailmix&&!tails.length)throw Error('Добавьте хвосты или отключите Tailmix.');
     const intros=s.mode==='clean'&&s.intro?(request.intros||[]).map(resolveMedia):[];
     if(s.mode==='clean'&&s.intro&&!intros.length)throw Error('Начальная вставка включена, но не выбрана. Выберите вставку или выключите её.');
@@ -477,7 +485,7 @@ class Engine {
 
     // 3. Fast concatenation via concat demuxer
     const hasMusic = music && music.length > 0;
-    const hasTailMusic = tailMusic && tailMusic.length > 0;
+    const hasTailMusic = tailMusic && tailMusic.length > 0 && !(s.tailNoMusic && cycleFile);
 
     if (!hasMusic && !hasTailMusic) {
       // Pure stream copy: ~2-5s for 30 minutes!
@@ -499,16 +507,16 @@ class Engine {
       let inputIdx = 1;
 
       const introDelay = Math.round(introDuration * 1000);
-      const musicDuration = total - introDuration;
+      const span = musicSpan(s, duration, tailSeconds, fade);
       for (const track of music) {
-        args.push('-stream_loop', '-1', '-t', f(musicDuration), '-i', track.path);
+        args.push('-stream_loop', '-1', '-t', f(span.duration), '-i', track.path);
         const label = 'm' + inputIdx;
-        audioGraph.push(`[${inputIdx}:a]${musicFilter(s, musicDuration, track.volume, introDelay)}[${label}]`);
+        audioGraph.push(`[${inputIdx}:a]${musicFilter(s, span.duration, track.volume, introDelay, span.fadeOut)}[${label}]`);
         audioMixInputs.push(`[${label}]`);
         inputIdx++;
       }
 
-      for (const track of cycleFile ? tailMusic : []) {
+      for (const track of cycleFile && span.tailMusic ? tailMusic : []) {
         args.push('-stream_loop', '-1', '-t', f(tailSeconds), '-i', track.path);
         const label = 't' + inputIdx;
         const tailDelay = Math.round((introDuration + duration) * 1000);
@@ -554,9 +562,9 @@ class Engine {
     if(introFile){graph.push(`[${introInput}:v]setpts=PTS-STARTPTS,fps=${outputFps},format=yuv420p,setsar=1[iv]`,`[${introInput}:a]aresample=44100,aformat=channel_layouts=stereo,apad,atrim=duration=${f(introDuration)},asetpts=PTS-STARTPTS[ia]`);videoParts.unshift('[iv]');audioParts.unshift('[ia]');}
     if(cycleFile){graph.push(`[1:v]trim=duration=${f(s.tailSeconds)},setpts=PTS-STARTPTS,fps=${outputFps},setsar=1[tv]`,`[1:a]aresample=44100,aformat=channel_layouts=stereo,apad,atrim=duration=${f(s.tailSeconds)},asetpts=PTS-STARTPTS[ta]`);videoParts.push('[tv]');audioParts.push('[ta]');}
     if(videoParts.length>1)graph.push(`${videoParts.join('')}concat=n=${videoParts.length}:v=1:a=0[joinedv]`,`${audioParts.join('')}concat=n=${audioParts.length}:v=0:a=1[base]`);else graph.push('[mv]null[joinedv]','[ma]anull[base]');audio.push('[base]');
-    const introDelay=Math.round(introDuration*1000),musicDuration=total-introDuration;
-    for(const track of music){args.push('-stream_loop','-1','-t',f(musicDuration),'-i',track.path);const label='m'+input;graph.push(`[${input}:a]${musicFilter(s,musicDuration,track.volume,introDelay)}[${label}]`);audio.push('['+label+']');input++;}
-    if(cycleFile)for(const track of tailMusic){args.push('-stream_loop','-1','-t',f(s.tailSeconds),'-i',track.path);const label='t'+input,delay=Math.round((introDuration+duration)*1000);graph.push(`[${input}:a]${musicFilter(s,s.tailSeconds,track.volume,delay)}[${label}]`);audio.push('['+label+']');input++;}
+    const introDelay=Math.round(introDuration*1000),span=musicSpan(s,duration,cycleFile?s.tailSeconds:0,fade);
+    for(const track of music){args.push('-stream_loop','-1','-t',f(span.duration),'-i',track.path);const label='m'+input;graph.push(`[${input}:a]${musicFilter(s,span.duration,track.volume,introDelay,span.fadeOut)}[${label}]`);audio.push('['+label+']');input++;}
+    if(cycleFile&&span.tailMusic)for(const track of tailMusic){args.push('-stream_loop','-1','-t',f(s.tailSeconds),'-i',track.path);const label='t'+input,delay=Math.round((introDuration+duration)*1000);graph.push(`[${input}:a]${musicFilter(s,s.tailSeconds,track.volume,delay)}[${label}]`);audio.push('['+label+']');input++;}
     graph.push(audio.length>1?`${audio.join('')}amix=inputs=${audio.length}:duration=first:dropout_transition=2:normalize=0[mixeda]`:'[base]anull[mixeda]');
     const [width, height] = formats[format];
     graph.push('[joinedv]' + compositionFilter(s, width, height) + '[outv]');
@@ -583,4 +591,4 @@ class Engine {
     await run(args,'Вариант '+target+' · '+inputName,duration);
   }
 }
-module.exports={Engine,config,videoGain,musicFilter,editConfig,scale,blurZones,uniqueFilter,processingSettings,formats,defaults,videoExts,imageExts,audioExts};
+module.exports={Engine,config,videoGain,musicFilter,musicSpan,editConfig,scale,blurZones,uniqueFilter,processingSettings,formats,defaults,videoExts,imageExts,audioExts};

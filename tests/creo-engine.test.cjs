@@ -123,6 +123,15 @@ test('video volume and music normalisation settings are validated and built into
  const normalized=musicFilter(config({musicNormalize:true}),5,.08,1200);
  assert.match(normalized,/loudnorm=I=-14:TP=-1:LRA=11,aresample=44100.*volume=0\.08,adelay=1200\|1200$/);
 });
+test('no-music-on-tails setting stops overlays where the tails begin',()=>{
+ const {musicSpan,musicFilter}=require('../src/server/creo-engine.cjs');
+ assert.equal(config().tailNoMusic,false);assert.equal(config({tailNoMusic:1}).tailNoMusic,true);
+ assert.deepEqual(musicSpan(config(),10,60,1.5),{duration:70,fadeOut:0,tailMusic:true});
+ assert.deepEqual(musicSpan(config({tailNoMusic:true}),10,60,1.5),{duration:10,fadeOut:1.5,tailMusic:false});
+ assert.deepEqual(musicSpan(config({tailNoMusic:true}),10,0,0),{duration:10,fadeOut:0,tailMusic:true},'without tails nothing changes');
+ assert.match(musicFilter(config(),10,.08,500,1.5),/volume=0\.08,afade=t=out:st=8\.5:d=1\.5,adelay=500\|500$/);
+ assert.doesNotMatch(musicFilter(config(),10,.08),/afade/);
+});
 test('Actual FFmpeg: video sound volume changes only the clip, normalised music stays audible',{timeout:180000},async()=>{
  await createFixtures();const engine=new Engine(root),outRoot=path.join(root,'test-results','creo-volume-'+crypto.randomUUID());await fs.mkdir(outRoot,{recursive:true});
  const entries=[['source.mp4'],['tail-red.mp4'],['music-0.wav']].map(([name],i)=>({id:String(i),name,path:path.join(fixtures,name)}));const resolve=id=>entries.find(e=>e.id===id);
@@ -142,5 +151,16 @@ test('Actual FFmpeg: video sound volume changes only the clip, normalised music 
  const withTails=await render('normalized-tails',{musicNormalize:true,videoVolume:50,tailmix:true},{music,tails:['1']});
  const probe=await engine.probe(withTails);assert.ok(probe.audio);assert.ok(Math.abs(probe.duration-2.5)<.25,'duration '+probe.duration);
  assert.ok(await tone(withTails,440,1.8,.5)>0.01,'music keeps playing over the tails');
+ // "No music on tails": the main clip keeps the music, the tails keep only their own sound (both mix paths).
+ for(const legacy of [false,true]){
+  const prev=engine.mixFast;if(legacy)engine.mixFast=async()=>{throw Error('force legacy');};
+  try{
+   const quiet=await render('quiet-tails-'+legacy,{tailmix:true,tailNoMusic:true,fade:0},{music,tails:['1'],tailMusic:music});
+   const qp=await engine.probe(quiet);assert.ok(Math.abs(qp.duration-2.5)<.25,'duration '+qp.duration);
+   const onClip=await tone(quiet,440,.3,.5),onTail=await tone(quiet,440,1.8,.5);
+   assert.ok(onClip>0.01,'music plays over the clip: '+onClip);
+   assert.ok(onTail<onClip/20,'no music over the tails ('+(legacy?'legacy':'fast')+'): '+onTail+' vs '+onClip);
+  }finally{engine.mixFast=prev;}
+ }
  await fs.rm(outRoot,{recursive:true,force:true});
 });

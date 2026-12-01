@@ -316,7 +316,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     const s=request.settings;
     // Every file the engine will actually read must still exist (a linked file may have been moved).
     for(const id of request.inputs)ensureFile(resolveMedia(id));
-    const used=[...(s.mode==='clean'&&s.tailmix?request.tails:[]),...(s.mode==='clean'&&s.intro?request.intros:[]),...(s.musicMix?request.music:[]),...(s.mode==='clean'&&s.tailmix&&s.musicMix?request.tailMusic||[]:[])];
+    const used=[...(s.mode==='clean'&&s.tailmix?request.tails:[]),...(s.mode==='clean'&&s.intro?request.intros:[]),...(s.musicMix?request.music:[]),...(s.mode==='clean'&&s.tailmix&&s.musicMix&&!s.tailNoMusic?request.tailMusic||[]:[])];
     for(const v of used)ensureFile(resolveMedia(typeof v==='string'?v:v.id));
     // «Рядом с исходником»: one job per source folder, so each result lands next to its own source.
     const groups=new Map();
