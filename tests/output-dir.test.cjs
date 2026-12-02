@@ -208,7 +208,7 @@ test('job output folder: human-readable name format with date, mode and source',
     assert.notEqual(jobRes.json.id,second.json.id);
     assert.ok(jobRes.json.id);
     assert.doesNotMatch(jobRes.json.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'should not be a raw UUID');
-    assert.match(jobRes.json.id, /^Clean3_PL_PAR_006/, 'readable format [Mode]_[Source]_[Extra]');
+    assert.match(jobRes.json.id, /^Подготовка_PL_PAR_006.*_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}(_\d+)?$/u, 'readable format [Mode]_[Source]_[Extra]_[date]');
     assert.ok(fs.existsSync(jobRes.json.outputDir), 'output folder exists on disk');
     assert.ok((await fsp.readdir(jobRes.json.outputDir)).every(name=>!name.endsWith('.json')));
     assert.ok(fs.existsSync(path.join(tmpRoot,'data','jobs',jobRes.json.id,'request.json')));

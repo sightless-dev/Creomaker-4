@@ -335,6 +335,9 @@ function registerIPC() {
   ipcMain.handle('shell:open-path', async (_event, p) => {
     if (p) await shell.openPath(p);
   });
+  ipcMain.handle('shell:reveal-path', (_event, p) => {
+    if (typeof p === 'string' && p) shell.showItemInFolder(p);
+  });
   ipcMain.handle('window:set-theme', (_event, theme) => { applyChromeTheme(theme); });
   ipcMain.handle('window:show-menu', (_event, pos) => {
     const menu = Menu.getApplicationMenu();

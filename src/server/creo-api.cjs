@@ -8,15 +8,17 @@ const Updater=require('./creo-updater.cjs');
 const AssetsManager=require('./creo-assets-manager.cjs');
 const mime={'.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.flac':'audio/flac','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.bmp':'image/bmp','.tiff':'image/tiff'};
 const validId=v=>typeof v==='string'&&/^[\p{L}\p{N}._-]{1,140}$/u.test(v)&&!v.includes('..')&&path.basename(v)===v;
-function generateJobFolder({mode='clean',inputs=[],tag='',preset=''}={}){
-  const modeStr=mode==='clean'?'Clean3':'Уникализация';
+// Folder names follow the modes as the interface names them and end with the local date and time,
+// e.g. «Подготовка_creo_vertical_01_и_ещё_2_2026-12-01_20-27».
+function generateJobFolder({mode='clean',inputs=[],tag='',preset='',createdAt=new Date()}={}){
+  const modeStr=mode==='clean'?'Подготовка':'Варианты';
   const parts=[modeStr];
   if(inputs.length>0){
     const first=inputs[0];
     const firstName=typeof first==='string'?first:(first?.name||'');
     let base=Profiles.safeBase(firstName).replace(/_+/g,'_').replace(/^_|_$/g,'');
     if(base&&base!=='media'){
-      const countSuffix=inputs.length>1?'_ещё'+(inputs.length-1):'';
+      const countSuffix=inputs.length>1?'_и_ещё_'+(inputs.length-1):'';
       parts.push(base+countSuffix);
     }else if(inputs.length>1){
       parts.push(inputs.length+'файлов');
@@ -29,7 +31,9 @@ function generateJobFolder({mode='clean',inputs=[],tag='',preset=''}={}){
     const p=Profiles.safeTag(preset);
     if(p)parts.push(p);
   }
-  return parts.join('_').slice(0,110);
+  const d=createdAt instanceof Date&&!Number.isNaN(createdAt.getTime())?createdAt:new Date(),pad=n=>String(n).padStart(2,'0');
+  const stamp=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'_'+pad(d.getHours())+'-'+pad(d.getMinutes());
+  return parts.join('_').slice(0,110-stamp.length-1).replace(/_+$/,'')+'_'+stamp;
 }
 function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(root,'assets'),onUpdated,desktop=process.env.CREOMAKER_DESKTOP==='1'}={}){
  const dir=dataDir||path.join(root,'data','creomaker'),uploads=path.join(dir,'uploads'),defaultResults=path.join(dir,'results'),previews=path.join(dir,'previews');
@@ -145,7 +149,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   headers['Content-Length']=Math.max(0,end-start+1);res.writeHead(status,headers);if(req.method==='HEAD')return res.end();await pipeline(fs.createReadStream(file,{start,end}),res);
  }
  function startJob(job,request,folder){
-   const ctrl=new AbortController();active={id:job.id,ctrl};job.status='running';job.label='Подготовка';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
+   const ctrl=new AbortController();active={id:job.id,ctrl};job.status='running';job.label='Запуск';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
    engine.process(request,resolveMedia,folder,{signal:ctrl.signal,reportDir:stateDir(job),onUpdate:u=>{job.progress=Math.max(job.progress,u.progress);if(u.total)job.total=u.total;const completedFile=u.outputs.length>job.outputs.length;const checkChanged=u.outputs.some(output=>verifiedStates.get(output.name)!==output.verification?.status);for(const output of u.outputs)verifiedStates.set(output.name,output.verification?.status);job.outputs=u.outputs;if(completedFile||checkChanged)persistJob(structuredClone(job)).catch(e=>{job.error='Не удалось записать историю: '+e.message;ctrl.abort();});job.label=u.label;if(lastLog!==u.label){job.logs.push({time:new Date().toISOString(),text:u.label});job.logs=job.logs.slice(-250);lastLog=u.label;}if(Date.now()-last>300){last=Date.now();broadcast(job);}}})
    .then(outputs=>{job.outputs=outputs;job.status='completed';job.progress=1;const warnings=outputs.filter(output=>['warning','unavailable'].includes(output.verification?.status)).length;job.label=warnings?'Файлы сохранены. Проверка с замечаниями · '+warnings:'Готово. Все файлы сохранены локально.';})
    .catch(e=>{job.status=ctrl.signal.aborted&&!job.error?'cancelled':'failed';job.error=job.error||e.message;job.label=job.status==='cancelled'?'Остановлено. Завершённые файлы сохранены.':'Обработка завершилась с ошибкой. Готовые файлы сохранены.';job.logs.push({time:new Date().toISOString(),text:job.label});})
@@ -307,7 +311,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     if(wantsQueue&&queue.length+reservedJobs.size>=20)throw Error('В очереди уже 20 задач. Дождитесь их выполнения.');
     if(!wantsQueue)starting=true;
     try{const request=await body(req);delete request.queue;request.settings=config(request.settings);
-    if(!Array.isArray(request.inputs)||!request.inputs.length||request.inputs.length>200)throw Error('Добавьте от 1 до 200 исходников.');request.inputs=[...new Set(request.inputs)];if(request.settings.mode==='clean'&&request.inputs.some(id=>!videoExts.includes(path.extname(resolveMedia(id).path).toLowerCase())))throw Error('Clean3 принимает только видео. Изображения обрабатываются в уникализации.');request.inputs.forEach(id=>{if(resolveMedia(id).kind!=='inputs')throw Error('Нужен исходный файл.');});
+    if(!Array.isArray(request.inputs)||!request.inputs.length||request.inputs.length>200)throw Error('Добавьте от 1 до 200 исходников.');request.inputs=[...new Set(request.inputs)];if(request.settings.mode==='clean'&&request.inputs.some(id=>!videoExts.includes(path.extname(resolveMedia(id).path).toLowerCase())))throw Error('«Подготовка» принимает только видео. Фото обрабатываются в «Вариантах».');request.inputs.forEach(id=>{if(resolveMedia(id).kind!=='inputs')throw Error('Нужен исходный файл.');});
     if(request.intros==null)request.intros=[];
     for(const key of ['tails','intros','music','tailMusic']){if(!Array.isArray(request[key])||request[key].length>100)throw Error('В группе должно быть не более 100 файлов.');request[key].forEach(v=>{if(resolveMedia(['tails','intros'].includes(key)?v:v.id).kind!==key)throw Error('Неверная группа медиа.');});}
     if(request.settings.mode==='clean'&&request.settings.tailmix&&!request.tails.length)throw Error('Хвосты включены, но не выбраны. Выберите хвосты или выключите их.');
@@ -340,7 +344,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
        suffix++;
        id=`${baseId}_${suffix}`;
      }
-     const job={id,status:'running',progress:0,label:'Подготовка',logs:[],outputs:[],createdAt:new Date().toISOString(),mode:s.mode,total:ids.length*(s.mode==='clean'?s.formats.length:s.copies),
+     const job={id,status:'running',progress:0,label:'Запуск',logs:[],outputs:[],createdAt:new Date().toISOString(),mode:s.mode,total:ids.length*(s.mode==='clean'?s.formats.length:s.copies),
       sources:resolvedInputs.map(m=>({id:m.id,name:m.name})),summary:{mode:s.mode,formats:s.mode==='clean'?s.formats:[],copies:s.mode==='unique'?s.copies:0,scale:s.scale,tailmix:s.mode==='clean'&&s.tailmix,intro:s.mode==='clean'&&s.intro,music:Boolean(s.musicMix&&request.music?.length),nameTag:s.nameTag,preset:request.presetName||''}};
      if(note)job.logs.push({time:new Date().toISOString(),text:note});
      const folder=path.resolve(root,id);job.outputDir=folder;

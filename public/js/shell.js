@@ -21,6 +21,8 @@
     let libraryPrepared = false;
     function showView(view) {
       if (!views.includes(view)) return;
+      // Sound never keeps playing on a screen the user has left: library previews, the original clip, the player.
+      if (app.dataset.view !== view) window.CreoMaker?.stopPlayback?.({ keepLibrary: view === 'library' });
       app.dataset.view = view;
       for (const btn of document.querySelectorAll('[data-app-view]')) {
         const active = btn.dataset.appView === view;
