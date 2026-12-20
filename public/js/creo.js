@@ -211,7 +211,7 @@
   if(isMac){
     $('cm-hardware').textContent='Аппаратное ускорение Apple VideoToolbox (Apple Silicon / Intel)';
   }else{
-    $('cm-hardware').textContent='Кодирование и аппаратное декодирование — GPU. Монтажные фильтры, звук и изображения — CPU.';
+    $('cm-hardware').textContent='Кодирование — на видеокарте. В режиме TikTok без смены размера кадра она же раскодирует видео. Монтажные фильтры, звук и изображения — процессор.';
   }
  }
  function settingsHTML(){const s=workspace.settings;

@@ -147,6 +147,27 @@ function tiktokWorkers({cores=1,gpu=false,files=Infinity,limit=0}={}){
   const threads=limit?Math.max(1,Math.floor(limit/parallel)):0;
   return {parallel,x264Threads:Math.min(6,threads||Math.ceil(cores*1.5/parallel)),threads};
 }
+/** Decoding before a GPU encoder, fastest first; the last entry (no flags) is plain CPU decoding.
+    Measured on Windows with FFmpeg 6.1.1, Ryzen 5 5600 + Radeon RX 7900 XT, 126 s of 1080x1920 H.264 to AMF:
+    d3d11va decoding with every frame copied back to memory and uploaded again took 20,2 s, CPU decoding 13,3 s,
+    frames kept on the GPU 6,4 s (x264 ultrafast on the CPU 8,6 s). So on Windows the frames stay on the GPU when
+    nothing touches them on the way (no filter, no rotation); otherwise the CPU decodes, which beats the copy back.
+    macOS keeps VideoToolbox decoding (unified memory, not measured). */
+function decodeAttempts({platform=process.platform,encoder,filtered=true}={}){
+  if(!encoder||encoder.startsWith('lib')||encoder==='copy')return [[]];
+  if(platform==='win32')return !filtered&&['h264_amf','h264_nvenc'].includes(encoder)?[['-hwaccel','d3d11va','-hwaccel_output_format','d3d11'],[]]:[[]];
+  if(platform==='darwin')return [['-hwaccel','videotoolbox'],[]];
+  return [[]];
+}
+/** Inserts decode flags before the first input. Frames kept on the GPU are passed to the encoder as they are,
+    so a CPU pixel-format conversion (-pix_fmt) is dropped: the encoder reads the decoder's 8-bit 4:2:0 surface. */
+function withDecode(args,flags){
+  if(!flags.length)return [...args];
+  const out=[...args],gpuFrames=flags.includes('-hwaccel_output_format');
+  if(gpuFrames)for(let i=out.indexOf('-pix_fmt');i>=0;i=out.indexOf('-pix_fmt'))out.splice(i,2);
+  out.splice(out.indexOf('-i'),0,...flags);
+  return out;
+}
 /** Last meaningful FFmpeg line without the «[mov,mp4 @ 0x…]» prefix, for a one-line reason in the job error. */
 function shortError(error){
   const lines=String(error?.message||error||'').replace(/^FFmpeg: /,'').split(/\r?\n/).map(l=>l.replace(/^\[[^\]]*@ 0x[\da-f]+\]\s*/i,'').trim()).filter(Boolean);
@@ -190,6 +211,7 @@ class Engine {
     const sideways = Math.abs(rotation % 180) === 90;
     const result = {
       width: video?.width || 0, height: video?.height || 0,
+      rotation: ((rotation % 360) + 360) % 360,
       displayWidth: sideways ? video.height : video?.width || 0,
       displayHeight: sideways ? video.width : video?.height || 0,
       audio: Boolean(audio), duration, image, videoIndex:video?.index, audioIndex:audio?.index,
@@ -284,16 +306,15 @@ class Engine {
     const graph=Array.from({length:count},(_,i)=>`[${i}:${stream}]trim=end_frame=1,${vf}[t${i}]`).join(';')+';'+Array.from({length:count},(_,i)=>`[t${i}]`).join('')+`hstack=inputs=${count}[strip]`;
     await this.run('ffmpeg',[...args,'-filter_complex',graph,'-map','[strip]','-an','-frames:v','1','-q:v','5',output],{signal});
   }
-  /** Runs an FFmpeg encode. With a GPU encoder it first tries GPU decoding (d3d11va / VideoToolbox) and falls back to CPU decoding. */
-  async runAccelerated(args,options,onFallback=()=>{}){
+  /** Runs an FFmpeg encode, trying the decode paths of decodeAttempts() in order. `filtered: false` tells it that
+      no CPU filter touches the frames, so a GPU encoder may take them straight from the GPU decoder. */
+  async runAccelerated(args,options,onFallback=()=>{},{filtered=true}={}){
     const codecIndex=args.indexOf('-c:v'),encoder=codecIndex<0?null:args[codecIndex+1];
-    const decode=encoder&&!encoder.startsWith('lib')&&encoder!=='copy'&&!args.includes('lavfi')&&!args.includes('concat');
-    const hwaccel=decode?(process.platform==='darwin'?'videotoolbox':process.platform==='win32'?'d3d11va':null):null;
-    if(hwaccel){
-      const accelerated=[...args],index=accelerated.indexOf('-i');accelerated.splice(index,0,'-hwaccel',hwaccel);
-      try{return await this.run('ffmpeg',accelerated,options);}catch(e){if(options.signal?.aborted)throw e;onFallback(encoder);}
+    const attempts=args.includes('lavfi')||args.includes('concat')?[[]]:decodeAttempts({platform:this.platform||process.platform,encoder,filtered});
+    for(const [index,flags] of attempts.entries()){
+      try{return await this.run('ffmpeg',withDecode(args,flags),options);}
+      catch(e){if(options.signal?.aborted||index===attempts.length-1)throw e;onFallback(encoder);}
     }
-    return this.run('ffmpeg',args,options);
   }
   async process(request,resolveMedia,outDir,{signal,reportDir,onUpdate=()=>{}}={}) {
     const s=config(request.settings),inputs=request.inputs.map(resolveMedia);if(!inputs.length||inputs.length>200)throw Error('Добавьте от 1 до 200 файлов.');
@@ -447,7 +468,7 @@ class Engine {
         const args=['-y','-i',input.path,'-map','0:'+probe.videoIndex,...(probe.audio?['-map','0:'+probe.audioIndex]:[]),...(vf.length?['-vf',vf.join(',')]:[]),
           ...this.tiktokCodec(encoder,s.tiktokBitrate,x264Threads),...this.metadata(s),'-movflags','+faststart+use_metadata_tags',part];
         try{
-          await this.runAccelerated(args,{signal,threads,duration:probe.duration,progress:v=>{active.set(index,v);update();}});
+          await this.runAccelerated(args,{signal,threads,duration:probe.duration,progress:v=>{active.set(index,v);update();}},()=>{},{filtered:vf.length>0||Boolean(probe.rotation)});
           if(attempt>encoderIndex){encoderIndex=attempt;update('Кодировщик '+encName(encoders[attempt-1])+' недоступен · дальше '+encName(encoder));}
           break;
         }catch(error){
@@ -697,4 +718,4 @@ class Engine {
     await run(args,'Вариант '+target+' · '+inputName,duration);
   }
 }
-module.exports={Engine,tiktokWorkers,config,videoGain,musicFilter,musicSpan,editConfig,scale,blurZones,uniqueFilter,processingSettings,formats,defaults,videoExts,imageExts,audioExts};
+module.exports={Engine,tiktokWorkers,decodeAttempts,withDecode,config,videoGain,musicFilter,musicSpan,editConfig,scale,blurZones,uniqueFilter,processingSettings,formats,defaults,videoExts,imageExts,audioExts};
