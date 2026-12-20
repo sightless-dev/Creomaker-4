@@ -1124,7 +1124,8 @@
  on('cm-player-compare','click',()=>{if(!playerState?.source)return;const s=playerState,at=$('cm-player').hidden?0:$('cm-player').currentTime,srcMedia=refs.get(s.source);s.showingSource=!s.showingSource;
   if(s.showingSource)showMedia(mediaURL(s.source),isImage(srcMedia),1,at);else showMedia(s.url,s.image,1,at);
   $('cm-player-compare').setAttribute('aria-pressed',String(s.showingSource));$('cm-player-compare').textContent=s.showingSource?'Показать результат':'Показать исходник';$('cm-player-meta').textContent=s.showingSource?'Исходник: '+srcMedia.name:'';});
- $('cm-player-close').onclick=()=>{$('cm-player-dialog').close();};$('cm-player-dialog').addEventListener('close',()=>{stopMix();$('cm-player').pause();$('cm-player').removeAttribute('src');$('cm-player').load();playerState=null;});
+ // Sound stops on the click itself; the dialog's «close» event arrives a task later.
+ $('cm-player-close').onclick=()=>{stopMix();$('cm-player').pause();$('cm-player-dialog').close();};$('cm-player-dialog').addEventListener('close',()=>{stopMix();$('cm-player').pause();$('cm-player').removeAttribute('src');$('cm-player').load();playerState=null;});
  /* ---------- Own player controls instead of the native Chromium bar. Space/K play, ←/→ 5 s, M sound, F full screen ---------- */
  {
   const v=$('cm-player'),box=$('cm-player-box'),dlg=$('cm-player-dialog'),seek=$('cm-player-seek'),vol=$('cm-player-volume'),bar=$('cm-player-controls');
@@ -1186,7 +1187,8 @@
   const clean=workspace.settings.mode==='clean',fmt=targetFormat();
   playerState={url:mediaURL(src.id),name:src.name,image:false,source:null,showingSource:false,mix:true,frame:clean?fmt.split(':').map(Number):null,fit:{crop:'cover',letterbox:'contain',stretch:'fill'}[workspace.settings.scale]||'cover'};
   $('cm-player').classList.remove('cm-audio');$('cm-player-dialog').classList.add('is-mix');$('cm-player-name').textContent=src.name+' · с музыкой';$('cm-player-compare').hidden=true;
-  $('cm-player-meta').textContent='Как в экспорте: музыка начинается с начала фрагмента'+(start?' ('+start.toFixed(2).replace('.',',')+' с)':'')+' и повторяется по кругу, звук ролика сохраняется. Громкость можно подстроить на слух, она сохранится в треке.'+(workspace.settings.musicNormalize?' Нормализация музыки применяется при экспорте, здесь треки звучат как в исходнике.':'')+(Number(workspace.settings.videoVolume??100)>100?' Звук видео выше 100 % в предпрослушивании звучит как 100 %, в экспорте будет громче.':'')+(clean?' Кадр показан в формате '+fmt+' ('+scaleLabels[workspace.settings.scale]+'), размытие зон появится в экспорте.':'');
+  // Short note: only what differs from the export is spelled out.
+  $('cm-player-meta').textContent=['Как в экспорте: музыка с начала фрагмента, по кругу. Громкость сохранится в треке.',workspace.settings.musicNormalize?'Нормализация будет в экспорте.':'',Number(workspace.settings.videoVolume??100)>100?'Звук видео выше 100 % здесь звучит как 100 %.':'',clean?'Размытие зон будет в экспорте.':''].filter(Boolean).join(' ');
   renderMixPanel();
   showMedia(playerState.url,false,Math.min(1,(Number(workspace.settings.videoVolume??100))/100),start);
   if(!$('cm-player-dialog').open)$('cm-player-dialog').showModal();
