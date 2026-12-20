@@ -9,9 +9,9 @@ const AssetsManager=require('./creo-assets-manager.cjs');
 const mime={'.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.flac':'audio/flac','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.bmp':'image/bmp','.tiff':'image/tiff'};
 const validId=v=>typeof v==='string'&&/^[\p{L}\p{N}._-]{1,140}$/u.test(v)&&!v.includes('..')&&path.basename(v)===v;
 // Folder names follow the modes as the interface names them and end with the local date and time,
-// e.g. «Подготовка_creo_vertical_01_и_ещё_2_2026-12-01_20-27».
+// e.g. «Подготовка_creo_vertical_01_и_ещё_2_2026-12-01_20-27» or «TikTok_clip_и_ещё_29_2026-12-20_19-30».
 function generateJobFolder({mode='clean',inputs=[],tag='',preset='',createdAt=new Date()}={}){
-  const modeStr=mode==='clean'?'Подготовка':'Варианты';
+  const modeStr=mode==='clean'?'Подготовка':mode==='tiktok'?'TikTok':'Варианты';
   const parts=[modeStr];
   if(inputs.length>0){
     const first=inputs[0];
@@ -311,13 +311,15 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     if(wantsQueue&&queue.length+reservedJobs.size>=20)throw Error('В очереди уже 20 задач. Дождитесь их выполнения.');
     if(!wantsQueue)starting=true;
     try{const request=await body(req);delete request.queue;request.settings=config(request.settings);
-    if(!Array.isArray(request.inputs)||!request.inputs.length||request.inputs.length>200)throw Error('Добавьте от 1 до 200 исходников.');request.inputs=[...new Set(request.inputs)];if(request.settings.mode==='clean'&&request.inputs.some(id=>!videoExts.includes(path.extname(resolveMedia(id).path).toLowerCase())))throw Error('«Подготовка» принимает только видео. Фото обрабатываются в «Вариантах».');request.inputs.forEach(id=>{if(resolveMedia(id).kind!=='inputs')throw Error('Нужен исходный файл.');});
+    if(!Array.isArray(request.inputs)||!request.inputs.length||request.inputs.length>200)throw Error('Добавьте от 1 до 200 исходников.');request.inputs=[...new Set(request.inputs)];if(request.settings.mode!=='unique'&&request.inputs.some(id=>!videoExts.includes(path.extname(resolveMedia(id).path).toLowerCase())))throw Error(request.settings.mode==='tiktok'?'Режим TikTok принимает только видео.':'«Подготовка» принимает только видео. Фото обрабатываются в «Вариантах».');request.inputs.forEach(id=>{if(resolveMedia(id).kind!=='inputs')throw Error('Нужен исходный файл.');});
     if(request.intros==null)request.intros=[];
     for(const key of ['tails','intros','music','tailMusic']){if(!Array.isArray(request[key])||request[key].length>100)throw Error('В группе должно быть не более 100 файлов.');request[key].forEach(v=>{if(resolveMedia(['tails','intros'].includes(key)?v:v.id).kind!==key)throw Error('Неверная группа медиа.');});}
     if(request.settings.mode==='clean'&&request.settings.tailmix&&!request.tails.length)throw Error('Хвосты включены, но не выбраны. Выберите хвосты или выключите их.');
     if(request.settings.mode==='clean'&&request.settings.intro&&!request.intros.length)throw Error('Начальная вставка включена, но не выбрана. Выберите вставку или выключите её.');
     if(request.presetName!=null&&(typeof request.presetName!=='string'||request.presetName.length>60))throw Error('Неверное название пресета.');
     const s=request.settings;
+    // TikTok re-encodes the videos alone: tails, intros and music are not read, so they are not sent to the engine either.
+    if(s.mode==='tiktok')Object.assign(request,{tails:[],intros:[],music:[],tailMusic:[],edits:{}});
     // Every file the engine will actually read must still exist (a linked file may have been moved).
     for(const id of request.inputs)ensureFile(resolveMedia(id));
     const used=[...(s.mode==='clean'&&s.tailmix?request.tails:[]),...(s.mode==='clean'&&s.intro?request.intros:[]),...(s.musicMix?request.music:[]),...(s.mode==='clean'&&s.tailmix&&s.musicMix&&!s.tailNoMusic?request.tailMusic||[]:[])];
@@ -344,8 +346,9 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
        suffix++;
        id=`${baseId}_${suffix}`;
      }
-     const job={id,status:'running',progress:0,label:'Запуск',logs:[],outputs:[],createdAt:new Date().toISOString(),mode:s.mode,total:ids.length*(s.mode==='clean'?s.formats.length:s.copies),
-      sources:resolvedInputs.map(m=>({id:m.id,name:m.name})),summary:{mode:s.mode,formats:s.mode==='clean'?s.formats:[],copies:s.mode==='unique'?s.copies:0,scale:s.scale,tailmix:s.mode==='clean'&&s.tailmix,intro:s.mode==='clean'&&s.intro,music:Boolean(s.musicMix&&request.music?.length),nameTag:s.nameTag,preset:request.presetName||''}};
+     const tiktok=s.mode==='tiktok';
+     const job={id,status:'running',progress:0,label:'Запуск',logs:[],outputs:[],createdAt:new Date().toISOString(),mode:s.mode,total:ids.length*(s.mode==='clean'?s.formats.length:tiktok?1:s.copies),
+      sources:resolvedInputs.map(m=>({id:m.id,name:m.name})),summary:{mode:s.mode,formats:s.mode==='clean'?s.formats:[],copies:s.mode==='unique'?s.copies:0,scale:s.scale,tailmix:s.mode==='clean'&&s.tailmix,intro:s.mode==='clean'&&s.intro,music:Boolean(!tiktok&&s.musicMix&&request.music?.length),nameTag:s.nameTag,preset:request.presetName||'',...(tiktok?{bitrate:s.tiktokBitrate,size:s.tiktokSize}:{})}};
      if(note)job.logs.push({time:new Date().toISOString(),text:note});
      const folder=path.resolve(root,id);job.outputDir=folder;
      const queued=wantsQueue||created.length>0;

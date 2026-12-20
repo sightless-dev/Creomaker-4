@@ -14,6 +14,7 @@
   <div class="cm-modes tb-modes" role="group" aria-label="Режим обработки">
    <button type="button" data-cm-mode="clean" class="active" aria-pressed="true" title="Подготовка · форматы кадра, размытие зон, музыка и хвосты"><span data-icon="crop"></span><span>Подготовка</span></button>
    <button type="button" data-cm-mode="unique" aria-pressed="false" title="Варианты · уникальные копии видео и фото с эффектами"><span data-icon="layers"></span><span>Варианты</span></button>
+   <button type="button" data-cm-mode="tiktok" class="cm-mode-tiktok" aria-pressed="false" title="TikTok · быстро перекодировать пачку видео в нужный битрейт"><span data-icon="tiktok"></span><span>TikTok</span></button>
   </div>
  </div>
  <div class="tb-right">
@@ -150,6 +151,27 @@
     </div>
    </div>
    <div class="cm-settings-scroll">
+    <div id="cm-tiktok-settings" class="cm-tiktok-box" hidden>
+     <div class="cm-tiktok-hero">
+      <span class="cm-tiktok-logo" data-icon="tiktok" aria-hidden="true"></span>
+      <div><strong>Пачка видео для TikTok</strong><small>Отметьте видео слева и нажмите «Перекодировать для TikTok». Каждое видео кодируется один раз в выбранный битрейт на максимальной скорости.</small></div>
+     </div>
+     <h3>Битрейт видео</h3>
+     <div class="cm-copy-pills cm-tiktok-rates" role="group" aria-label="Битрейт для TikTok">
+      <button type="button" class="cm-copy-pill" data-tiktok-bitrate="8000" aria-pressed="false">8 Мбит/с</button>
+      <button type="button" class="cm-copy-pill" data-tiktok-bitrate="10000" aria-pressed="false">10 Мбит/с</button>
+      <button type="button" class="cm-copy-pill" data-tiktok-bitrate="12000" aria-pressed="false">12 Мбит/с</button>
+      <button type="button" class="cm-copy-pill" data-tiktok-bitrate="15000" aria-pressed="false">15 Мбит/с</button>
+     </div>
+     <label class="cm-setting-row"><span class="cm-setting-label"><span data-icon="chart"></span><span>Свой битрейт, Мбит/с</span></span><input id="cm-tiktok-bitrate" type="number" min="2.5" max="30" step="0.5" value="12" aria-label="Битрейт видео для TikTok, Мбит/с, от 2,5 до 30"></label>
+     <h3>Размер кадра</h3>
+     <div class="cm-segment cm-tiktok-size" role="radiogroup" aria-label="Размер кадра для TikTok">
+      <button type="button" data-tiktok-size="source" role="radio" aria-checked="true" title="Кадр больше 1080p уменьшается, меньший остаётся как есть · быстрее всего">Как в исходнике</button>
+      <button type="button" data-tiktok-size="1080" role="radio" aria-checked="false" title="Короткая сторона ровно 1080 px, пропорции сохраняются">1080p</button>
+     </div>
+     <p id="cm-tiktok-frame" class="hint" aria-live="polite"></p>
+     <p class="hint">H.264 и звук AAC 192 кбит/с, по два файла одновременно, на видеокарте, если она есть. Обрезка, размытие, хвосты и музыка не применяются, пропорции кадра сохраняются.</p>
+    </div>
     <div id="cm-clean-settings">
      <h3>Выходные форматы кадра</h3>
      <div id="cm-formats" class="cm-formats" role="group" aria-label="Выходные форматы"></div>
