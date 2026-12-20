@@ -204,6 +204,9 @@ jobs:
       - name: Prepare bundle (lightweight, on-demand assets)
         run: node scripts/prepare-bundle.cjs --platform win --arch x64 --assets none
 
+      - name: Startup test (splash still loading when the server is ready)
+        run: node scripts/test-startup.cjs
+
       - name: Build Setup .exe
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

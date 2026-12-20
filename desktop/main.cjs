@@ -34,6 +34,7 @@ let mainWindow = null;
 let server = null;
 let origin = '';
 let quitting = false;
+let splashDone = Promise.resolve();
 const logLines = [];
 
 function log(...parts) {
@@ -409,7 +410,26 @@ function createWindow() {
     const level = event.level ?? '';
     if (level === 'error' || level === 3) log('[renderer:error]', event.message);
   });
-  mainWindow.loadFile(path.join(__dirname, 'splash.html'));
+  splashDone = mainWindow.loadFile(path.join(__dirname, 'splash.html')).catch(error => log('Splash:', error.message));
+}
+
+/** Replaces the splash with the UI. Electron reports a page that was still loading (ERR_ABORTED, -3) to the next
+    loadURL as well, so that call rejects although the UI opened fine. Hence: let the splash finish first, and
+    load again instead of giving up after one failed attempt. */
+async function openUI() {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  await Promise.race([splashDone, sleep(5000)]);
+  for (let attempt = 1; mainWindow && !quitting; attempt++) {
+    try {
+      await mainWindow.loadURL(origin + '/');
+      return;
+    } catch (error) {
+      if (quitting || !mainWindow) return;
+      log('UI load attempt', attempt, 'failed:', error.message);
+      if (attempt === 3) throw error;
+      await sleep(500);
+    }
+  }
 }
 
 /** macOS: an app started straight from the mounted .dmg (or a quarantined Downloads copy) vanishes from
@@ -450,9 +470,11 @@ async function boot() {
     origin = 'http://127.0.0.1:' + port;
     const h = await startServer(codeDir, port);
     log('Server ready', origin, 'version', h.version);
-    await mainWindow.loadURL(origin + '/');
+    await openUI();
+    if (quitting || !mainWindow) return; // closed while starting
     if (SELFTEST_DIR) require('./selftest.cjs').run({ app, win: mainWindow, outDir: SELFTEST_DIR, origin, tools: toolPaths(), codeDir, log, logLines, stopServer: () => { quitting = true; try { server?.kill(); } catch {} } });
   } catch (error) {
+    if (quitting) return; // closed while starting: not an error
     log('Boot failed:', error.stack || error.message);
     if (SELFTEST_DIR) {
       try { fs.mkdirSync(SELFTEST_DIR, { recursive: true }); fs.writeFileSync(path.join(SELFTEST_DIR, 'report.json'), JSON.stringify({ ok: false, error: error.message, log: logLines }, null, 2)); } catch {}
