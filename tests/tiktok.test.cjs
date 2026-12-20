@@ -44,6 +44,17 @@ test('TikTok plan: one file per video, photos skipped, size estimate and blockin
  assert.equal(P.outputName({index:0,name:'a.mp4',target:'tiktok',mode:'tiktok'}),'001_a_tiktok.mp4');
 });
 
+test('TikTok parallel files and x264 threads per file follow the CPU, at most 6 x264 threads',()=>{
+ const {tiktokWorkers}=require('../src/server/creo-engine.cjs');
+ assert.deepEqual(tiktokWorkers({cores:2}),{parallel:1,x264Threads:3,threads:0});
+ assert.deepEqual(tiktokWorkers({cores:4}),{parallel:2,x264Threads:3,threads:0});
+ assert.deepEqual(tiktokWorkers({cores:12}),{parallel:3,x264Threads:6,threads:0});
+ assert.deepEqual(tiktokWorkers({cores:32}),{parallel:4,x264Threads:6,threads:0});
+ assert.deepEqual(tiktokWorkers({cores:12,gpu:true}),{parallel:2,x264Threads:6,threads:0});
+ assert.deepEqual(tiktokWorkers({cores:12,limit:4}),{parallel:3,x264Threads:1,threads:1},'a user thread limit is shared');
+ assert.equal(tiktokWorkers({cores:12,files:1}).parallel,1);
+});
+
 test('TikTok encoder arguments: fastest preset and a one-second VBV buffer on every encoder',()=>{
  const engine=new Engine(root);
  for(const encoder of ['libx264','h264_nvenc','h264_amf','h264_qsv','h264_videotoolbox']){
@@ -52,6 +63,8 @@ test('TikTok encoder arguments: fastest preset and a one-second VBV buffer on ev
   assert.equal(at('-c:a'),'aac');assert.equal(at('-b:a'),'192k');assert.equal(at('-pix_fmt'),'yuv420p');
  }
  assert.equal(engine.tiktokCodec('libx264',8000)[engine.tiktokCodec('libx264',8000).indexOf('-preset')+1],'ultrafast');
+ const x264=(threads)=>{const a=engine.tiktokCodec('libx264',8000,threads);return a[a.indexOf('-x264-params')+1];};
+ assert.equal(x264(6),'vbv-init=0.5:threads=6');assert.equal(x264(0),'vbv-init=0.5');
  assert.ok(engine.tiktokCodec('h264_nvenc',8000).join(' ').includes('-preset p1 -rc cbr'));
  assert.ok(engine.tiktokCodec('h264_amf',8000).join(' ').includes('-quality speed -rc cbr'));
 });
@@ -70,21 +83,23 @@ const streams=async(engine,file)=>JSON.parse(await engine.run('ffprobe',['-v','e
 test('Actual FFmpeg: TikTok batch hits the bitrate, caps size and frame rate, keeps going past a broken file',{timeout:180000},async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'creo-tiktok-'));
  try{
-  const engine=new Engine(root);engine.hardwarePromise=Promise.resolve({available:[],preferred:'libx264'});
+  // Run as on a 12-core PC: x264 would pick 18 threads there, and frame-threaded rate control then undershot
+  // the bitrate (8000 kbit/s gave about 7100 on 3 s, 7300 on 30 s), independent of the FFmpeg version.
+  const engine=new Engine(root);engine.cores=12;engine.hardwarePromise=Promise.resolve({available:[],preferred:'libx264'});
   const {media,resolve}=await fixtures(dir,engine),out=path.join(dir,'TikTok_batch'),updates=[];
   const request={settings:{mode:'tiktok',tiktokBitrate:8000,metadata:true},inputs:media.map(m=>m.id),tails:[],music:[],tailMusic:[]};
   await assert.rejects(engine.process(request,resolve,out,{onUpdate:u=>updates.push(u)}),/1 из 4.*broken\.mp4.*Остальные файлы сохранены/s);
   const last=updates.at(-1);
   assert.deepEqual(last.outputs.map(o=>o.name),['001_vertical_tiktok.mp4','002_big_tiktok.mp4','003_small_tiktok.mp4']);
   assert.deepEqual((await fs.readdir(out)).sort(),['001_vertical_tiktok.mp4','002_big_tiktok.mp4','003_small_tiktok.mp4'],'no partial file of the broken source');
-  assert.ok(updates.some(u=>/одновременно файлов: 2/.test(u.label)));
+  assert.ok(updates.some(u=>/одновременно файлов: 3/.test(u.label)),'three files at once on 12 cores');
   assert.ok(updates.every((u,i)=>i===0||u.progress>=0));
   const [vertical,big,small]=await Promise.all(last.outputs.map(o=>streams(engine,path.join(out,o.name))));
   const video=info=>info.streams.find(s=>s.codec_type==='video'),audio=info=>info.streams.find(s=>s.codec_type==='audio');
   assert.equal(video(vertical).codec_name,'h264');assert.equal(audio(vertical).codec_name,'aac');
   assert.deepEqual([video(vertical).width,video(vertical).height],[1080,1920]);
   const kbps=Number(video(vertical).bit_rate)/1000;
-  assert.ok(Math.abs(kbps-8000)/8000<.06,'video bitrate '+kbps+' kbit/s is close to 8000');
+  assert.ok(Math.abs(kbps-8000)/8000<.04,'video bitrate '+kbps+' kbit/s is close to 8000');
   assert.equal(last.outputs[0].bitrate>7500&&last.outputs[0].bitrate<8800,true,'reported file bitrate '+last.outputs[0].bitrate);
   assert.deepEqual([video(big).width,video(big).height],[1080,1920],'1440×2560 is reduced to 1080×1920');
   assert.equal(video(big).avg_frame_rate,'60/1','120 fps is capped at 60');

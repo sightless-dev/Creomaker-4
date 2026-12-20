@@ -136,6 +136,17 @@ function variantFilter(settings, probe, seed) {
   }
   return filter;
 }
+/** How many TikTok files run at once and how many threads each x264 encode gets.
+    Two GPU sessions stay within every consumer NVENC limit (a third could fail on older drivers and push the batch
+    to the CPU). One x264 ultrafast process keeps only 2–3 cores busy, so the CPU runs 2 files from 4 cores, 3 from 8
+    and 4 from 16. x264 threads are capped at 6: with its default of 1.5 × cores (18 on 12 cores) frame-threaded rate
+    control undershoots the bitrate, 8 Mbit/s came out as 7,1 on a 3 s clip and 7,3 on a 30 s clip; up to 6 threads
+    it stays within 1 %. A thread limit set by the user is shared between the files. */
+function tiktokWorkers({cores=1,gpu=false,files=Infinity,limit=0}={}){
+  const parallel=Math.max(1,Math.min(files,gpu?2:cores>=16?4:cores>=8?3:cores>=4?2:1));
+  const threads=limit?Math.max(1,Math.floor(limit/parallel)):0;
+  return {parallel,x264Threads:Math.min(6,threads||Math.ceil(cores*1.5/parallel)),threads};
+}
 /** Last meaningful FFmpeg line without the «[mov,mp4 @ 0x…]» prefix, for a one-line reason in the job error. */
 function shortError(error){
   const lines=String(error?.message||error||'').replace(/^FFmpeg: /,'').split(/\r?\n/).map(l=>l.replace(/^\[[^\]]*@ 0x[\da-f]+\]\s*/i,'').trim()).filter(Boolean);
@@ -394,13 +405,13 @@ class Engine {
   /** TikTok: fixed bitrate at the encoder's fastest setting. The VBV buffer is one second long and x264 starts it
       half full, so the average lands within about 1 % of the chosen bitrate even for 3-second clips (with FFmpeg's
       defaults a 3 s clip came out 12 % over the target, a 30 s clip 0,5 %). */
-  tiktokCodec(encoder,kbps){
+  tiktokCodec(encoder,kbps,x264Threads=0){
     const rate=['-b:v',kbps+'k','-maxrate',kbps+'k','-bufsize',kbps+'k'];
     const video=encoder==='h264_nvenc'?['-c:v',encoder,'-preset','p1','-rc','cbr',...rate]
       :encoder==='h264_amf'?['-c:v',encoder,'-quality','speed','-rc','cbr',...rate]
       :encoder==='h264_qsv'?['-c:v',encoder,'-preset','veryfast',...rate]
       :encoder==='h264_videotoolbox'?['-c:v',encoder,...rate]
-      :['-c:v','libx264','-preset','ultrafast',...rate,'-x264-params','vbv-init=0.5'];
+      :['-c:v','libx264','-preset','ultrafast',...rate,'-x264-params','vbv-init=0.5'+(x264Threads?':threads='+x264Threads:'')];
     return [...video,'-pix_fmt','yuv420p','-c:a','aac','-b:a',P.tiktok.audioBitrate+'k'];
   }
   /** TikTok mode: every video is re-encoded once, without edits, layers or verification, at the chosen bitrate.
@@ -413,11 +424,8 @@ class Engine {
     if(requested&&!hardware.available.includes(requested))throw Error('Выбранный GPU-кодировщик недоступен. Выберите «Авто» или CPU.');
     const encoders=s.acceleration==='cpu'?['libx264']:requested?[requested]:[...hardware.available,'libx264'];
     let encoderIndex=0;
-    const gpu=()=>!encoders[encoderIndex].startsWith('lib'),cores=Math.max(1,os.availableParallelism?.()||os.cpus().length||1);
-    // Two GPU sessions stay within every consumer NVENC limit (a third could fail on older drivers and push the batch
-    // to the CPU). One x264 ultrafast process keeps only about 2–3 cores busy, so the CPU runs two files at a time from
-    // 4 cores and three from 8. A thread limit set by the user is shared between them.
-    const parallel=Math.min(inputs.length,gpu()?2:cores>=8?3:cores>=4?2:1),threads=s.threads?Math.max(1,Math.floor(s.threads/parallel)):0;
+    const cores=Math.max(1,this.cores||os.availableParallelism?.()||os.cpus().length||1);
+    const {parallel,x264Threads,threads}=tiktokWorkers({cores,gpu:!encoders[0].startsWith('lib'),files:inputs.length,limit:s.threads});
     await fs.mkdir(outDir,{recursive:true});
     const work=await fs.mkdtemp(path.join(path.dirname(outDir),'.creomaker-work-'));
     const outputs=[],failed=[],active=new Map(),total=inputs.length;let next=0,done=0;
@@ -437,7 +445,7 @@ class Engine {
       for(let attempt=encoderIndex;;attempt++){
         const encoder=encoders[attempt];
         const args=['-y','-i',input.path,'-map','0:'+probe.videoIndex,...(probe.audio?['-map','0:'+probe.audioIndex]:[]),...(vf.length?['-vf',vf.join(',')]:[]),
-          ...this.tiktokCodec(encoder,s.tiktokBitrate),...this.metadata(s),'-movflags','+faststart+use_metadata_tags',part];
+          ...this.tiktokCodec(encoder,s.tiktokBitrate,x264Threads),...this.metadata(s),'-movflags','+faststart+use_metadata_tags',part];
         try{
           await this.runAccelerated(args,{signal,threads,duration:probe.duration,progress:v=>{active.set(index,v);update();}});
           if(attempt>encoderIndex){encoderIndex=attempt;update('Кодировщик '+encName(encoders[attempt-1])+' недоступен · дальше '+encName(encoder));}
@@ -689,4 +697,4 @@ class Engine {
     await run(args,'Вариант '+target+' · '+inputName,duration);
   }
 }
-module.exports={Engine,config,videoGain,musicFilter,musicSpan,editConfig,scale,blurZones,uniqueFilter,processingSettings,formats,defaults,videoExts,imageExts,audioExts};
+module.exports={Engine,tiktokWorkers,config,videoGain,musicFilter,musicSpan,editConfig,scale,blurZones,uniqueFilter,processingSettings,formats,defaults,videoExts,imageExts,audioExts};
