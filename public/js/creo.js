@@ -6,7 +6,14 @@
  const workspaceStore = window.CreoWorkspaceStore || window.VaultStorage;
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const icon=name=>window.UIIcons?.icon(name)||'';
- const initial={...P.defaults,mode:'clean',tiktokBitrate:P.tiktok.bitrate,tiktokSize:'source',compression:'custom',acceleration:'auto',country:'',metadataTitle:'',metadataTopic:'',metadataLanguage:'',metadataTags:{},nameTag:'',formats:['9:16','1:1'],scale:'crop',previewFormat:'',crf:28,preset:'ultrafast',threads:0,noise:false,bitrateEnabled:false,bitrate:12000,tailmix:true,intro:false,introSeconds:0,musicMix:true,musicNormalize:false,tailNoMusic:false,videoVolume:100,tailSeconds:60,fade:1.5,copies:1,uniqueNoise:5,hue:2,saturation:1.02,contrast:1.03,brightness:0,speed:2,flip:true,metadata:true,jpeg:95,zoom:2,rotate:1.5,blur:1,pitch:15,_speedVersion:2};
+ const initial={...P.defaults,mode:'clean',tiktokBitrate:P.tiktok.bitrate,tiktokSize:'source',quality:false,compression:'custom',acceleration:'auto',country:'',metadataTitle:'',metadataTopic:'',metadataLanguage:'',metadataTags:{},nameTag:'',formats:['9:16','1:1'],scale:'crop',previewFormat:'',crf:28,preset:'ultrafast',threads:0,noise:false,bitrateEnabled:false,bitrate:12000,tailmix:true,intro:false,introSeconds:0,musicMix:true,musicNormalize:false,tailNoMusic:false,videoVolume:100,tailSeconds:60,fade:1.5,copies:1,uniqueNoise:5,hue:2,saturation:1.02,contrast:1.03,brightness:0,speed:2,flip:true,metadata:true,jpeg:95,zoom:2,rotate:1.5,blur:1,pitch:15,_speedVersion:2};
+ /* One switch decides quality. Off = the fastest encode on any device (auto GPU, x264 ultrafast, CRF 28);
+    on = a slower, cleaner encode. Nothing else about the encoder is exposed. */
+ const SPEED={compression:'custom',acceleration:'auto',preset:'ultrafast',crf:28,threads:0,bitrateEnabled:false};
+ const QUALITY={...SPEED,preset:'faster',crf:19};
+ const applyQuality=s=>Object.assign(s,s.quality?QUALITY:SPEED);
+ /* Settings saved by older versions: a compression profile or a low CRF meant «quality». */
+ const migrateQuality=s=>{if(typeof s.quality!=='boolean')s.quality=(s.compression&&s.compression!=='custom')||Number(s.crf)<=22;return applyQuality(s);};
  /* «Подготовка» and TikTok take only videos; «Варианты» also takes photos. */
  const videoOnly=()=>workspace.settings.mode!=='unique';
  const modeNames={clean:'Подготовка',unique:'Варианты',tiktok:'TikTok'};
@@ -20,7 +27,7 @@
  /* Video layers stored as ordered id lists (tails at the end, intros at the start); audio layers carry a volume. */
  const idKinds=new Set(['tails','intros']);
  const blankWorkspace=()=>({settings:{...initial},selected:[],tails:[],intros:[],music:[],tailMusic:[],edits:{},userPresets:[],hiddenInputs:[],hiddenSelected:[]});
- let platform='win32',libraryRefresh;
+ let platform='win32',libraryRefresh,libraryDir='';
  let token=null,opening=null,loaded=false,source=null,media=[],jobs=[],workspace=blankWorkspace(),current=null,selectedJob=null,saveTimer,previewSerial=0,busy=false,drag=null,visible=false,available=true;
  let frameReady=false,previewQueue=Promise.resolve(),previewTimer,importTask=null,uploadController=null,settingsDirty=false,presetFormMode=null;
  const timelineCache=new Map(),sourceCache=new Map(),refs=new Map(),history=P.createHistory(60);let lastCheckpoint={key:'',time:0};
@@ -196,37 +203,30 @@
  function configurePlatform(){
   const isMac=platform==='darwin'||/macintosh|mac os x/i.test(navigator.userAgent);
   document.documentElement.classList.toggle('is-mac',isMac);
-  const select=$('cm-acceleration');
-  for(const option of select.options){
-    if(option.value==='auto'||option.value==='cpu'){
-      option.hidden=false;option.disabled=false;
-    }else if(option.value==='apple'){
-      option.hidden=!isMac;option.disabled=!isMac;
-    }else{
-      option.hidden=isMac;option.disabled=isMac;
-    }
-  }
   $('cm-detect-gpu').hidden=false;
   $('cm-undo').dataset.tooltip=isMac?'Отменить · ⌘Z':'Отменить · Ctrl+Z';
-  if(isMac){
-    $('cm-hardware').textContent='Аппаратное ускорение Apple VideoToolbox (Apple Silicon / Intel)';
-  }else{
-    $('cm-hardware').textContent='Кодирование и аппаратное декодирование — GPU. Монтажные фильтры, звук и изображения — CPU.';
-  }
+  $('cm-undo').title=isMac?'Отменить · ⌘Z':'Отменить · Ctrl+Z';
  }
+ /* The status bar and «Устройство» name the encoder CreoMaker picked, in plain words. */
+ const encoderNames={h264_nvenc:'Видеокарта NVIDIA',hevc_nvenc:'Видеокарта NVIDIA',h264_amf:'Видеокарта AMD',hevc_amf:'Видеокарта AMD',h264_qsv:'Графика Intel',hevc_qsv:'Графика Intel',h264_videotoolbox:'Apple VideoToolbox',hevc_videotoolbox:'Apple VideoToolbox',libx264:'Процессор'};
+ let hardwareInfo=null;
+ function engineStatus(){const el=$('cm-ffmpeg');if(!el)return;el.classList.toggle('is-ready',available);el.classList.toggle('is-error',!available);
+  const name=hardwareInfo?encoderNames[hardwareInfo.preferred]||hardwareInfo.preferred:'';
+  el.textContent=available?'Готов'+(name?' · '+name:''):'FFmpeg не найден';
+  el.title=available?'Кодирование: '+(name||'определяется')+'. Всё обрабатывается на этом компьютере.':'Без FFmpeg обработка недоступна.';
+  if($('cm-hardware-name'))$('cm-hardware-name').textContent=name||(available?'Определяем…':'FFmpeg не найден');}
+ async function detectHardware(){try{hardwareInfo=await api('hardware');}catch{hardwareInfo=null;}engineStatus();return hardwareInfo;}
  function settingsHTML(){const s=workspace.settings;
   const number=(key,label,min,max,step=1)=>settingRow(settingIcons[key],label,`<input data-cm-setting="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${esc(s[key])}">`);
   const select=(key,label,options)=>settingRow(settingIcons[key],label,`<select data-cm-setting="${key}">${options.map(([v,text])=>`<option value="${v}" ${s[key]===v?'selected':''}>${text}</option>`).join('')}</select>`);
   $('cm-pro-fields').innerHTML=P.fields.filter(([key])=>key!=='outputFps'&&!key.startsWith('signal')).map(args=>number(...args)).join('')+select('tone','Тонирование',Object.entries(P.tones));profileStatus();
   $('cm-verification-fields').innerHTML=P.fields.filter(([key])=>key==='outputFps'||key.startsWith('signal')).map(args=>number(...args)).join('');decimalize($('creo-view'));
   $('cm-signal-change').checked=s.signalChange;$('cm-verify-results').checked=s.verifyResults;
-  const profile=P.compression[s.compression]||P.compression.custom;
-  $('cm-quality').innerHTML=select('compression','Профиль сжатия',Object.entries(P.compression).map(([v,p])=>[v,p.label]))+(profile.args?`<p class="hint">${esc(profile.detail)}. По пресету ${esc(profile.source)}. Кодирует процессор, поэтому медленнее GPU. CRF, битрейт и GPU-кодировщик в этом профиле не используются.</p>`:number('crf','Качество CRF / QP · меньше = лучше',0,51)+select('preset','Скорость CPU-кодирования',['ultrafast','superfast','veryfast','faster','fast','medium','slow'].map(v=>[v,v])))+number('threads','Потоков процессора (0 = авто)',0,32);
-  for(const id of ['cm-bitrate-row','cm-bitrate-field'])$(id).hidden=s.mode!=='clean'||!!profile.args;
+  syncQuality();
   $('cm-formats').innerHTML=Object.entries(formatLabels).map(([key,label])=>{const [w,h]=P.formats[key]||[];return `<label class="cm-format" title="${key} · ${label} · ${w}×${h}"><input type="checkbox" data-format="${key}" ${s.formats.includes(key)?'checked':''}><span class="cm-ratio" data-ratio="${key}" aria-hidden="true"></span><strong>${key}</strong><small>${label}</small><em class="cm-format-dim">${w}×${h}</em></label>`;}).join('');
-  $('cm-preview-format').value=s.previewFormat||'';if($('cm-scale'))$('cm-scale').value=s.scale;syncScaleUI();$('cm-noise').checked=s.noise;$('cm-bitrate-enabled').checked=s.bitrateEnabled;$('cm-bitrate').value=s.bitrate;$('cm-bitrate').disabled=!s.bitrateEnabled;$('cm-bitrate-field').classList.toggle('is-off',!s.bitrateEnabled);$('cm-tailmix').checked=s.tailmix;if($('cm-intro'))$('cm-intro').checked=!!s.intro;syncIntroDuration();$('cm-music-mix').checked=s.musicMix!==false;$('cm-music-normalize').checked=!!s.musicNormalize;if($('cm-tail-no-music'))$('cm-tail-no-music').checked=!!s.tailNoMusic;syncVideoVolume();$('cm-fade').value=s.fade;
+  $('cm-preview-format').value=s.previewFormat||'';if($('cm-scale'))$('cm-scale').value=s.scale;syncScaleUI();$('cm-noise').checked=s.noise;$('cm-tailmix').checked=s.tailmix;if($('cm-intro'))$('cm-intro').checked=!!s.intro;syncIntroDuration();$('cm-music-mix').checked=s.musicMix!==false;$('cm-music-normalize').checked=!!s.musicNormalize;if($('cm-tail-no-music'))$('cm-tail-no-music').checked=!!s.tailNoMusic;syncVideoVolume();$('cm-fade').value=s.fade;
   $('cm-unique-fields').innerHTML=[['uniqueNoise','Шум',0,15,1],['hue','Оттенок ±',0,10,.1],['saturation','Насыщенность',.95,1.1,.01],['contrast','Контраст',.95,1.1,.01],['brightness','Яркость',-.1,.1,.01],['speed','Скорость ± %',0,5,1],['jpeg','Качество JPEG',80,100,1],['zoom','Зум до %',0,5,.1],['rotate','Поворот ± °',0,5,.1],['blur','Размытие / резкость',0,5,.1],['pitch','Тон аудио ± %',0,30,1]].map(args=>number(...args)).join('');
-  syncCopyPills();$('cm-flip').checked=s.flip;$('cm-metadata').checked=s.metadata;$('cm-acceleration').value=s.acceleration||'auto';$('cm-name-tag').value=s.nameTag||'';
+  syncCopyPills();$('cm-flip').checked=s.flip;$('cm-metadata').checked=s.metadata;$('cm-name-tag').value=s.nameTag||'';
   $('cm-country').value=s.country;$('cm-metadata-title').value=s.metadataTitle;$('cm-meta-status').textContent='';metadataFields();
   syncTikTok();updateTailFields();renderPresets();updateNameExample();updateAdvancedSummary();
  }
@@ -265,11 +265,12 @@
   if($('cm-scale-box'))$('cm-scale-box').hidden=!clean;
   // TikTok re-encodes the videos alone: no layers, sound overlays, frame edits or change checks.
   $('cm-tiktok-settings').hidden=!tiktok;$('cm-audio-tails-box').hidden=tiktok;$('cm-play-mix').hidden=tiktok;
-  for(const tab of ['cm-verify-page','cm-quality-page']){const b=document.querySelector(`[data-adv-tab="${tab}"]`);if(b)b.hidden=tiktok;}
-  if(tiktok&&['cm-verify-page','cm-quality-page'].includes(advTab))selectAdvTab('cm-naming');
+  {const b=document.querySelector('[data-adv-tab="cm-verify-page"]');if(b)b.hidden=tiktok;}
+  if(tiktok&&advTab==='cm-verify-page')selectAdvTab('cm-naming');
+  // TikTok is governed by its bitrate, so the quality switch only applies to the other modes.
+  if($('cm-quality-row'))$('cm-quality-row').hidden=tiktok;
   if($('cm-clean-extra'))$('cm-clean-extra').hidden=!clean;$('cm-style-presets').hidden=!unique;profileStatus();syncCopyPills();syncScaleUI();syncTailPills();syncTikTok();
   const ind=$('cm-mode-indicator');if(ind)ind.textContent=unique?'Стили и копии':tiktok?'Битрейт для TikTok':'Форматы и слои';
-  for(const id of ['cm-bitrate-row','cm-bitrate-field'])$(id).hidden=!clean||!!P.compression[workspace.settings.compression]?.args;
   syncPresetSectionVisibility();
   $('creo-view').dataset.cmMode=workspace.settings.mode;renderFiles();updateStage();updateNameExample();updateEstimate();
  }
@@ -287,12 +288,11 @@
   for(const page of document.querySelectorAll('.cm-adv-page'))page.hidden=page.id!==id;}
  function openAdvanced(tab){const first=[...document.querySelectorAll('[data-adv-tab]')].find(b=>!b.hidden)?.dataset.advTab;const want=tab||advTab;
   selectAdvTab(document.querySelector(`[data-adv-tab="${want}"]:not([hidden])`)?want:first);if(!$('cm-advanced-dialog').open)$('cm-advanced-dialog').showModal();document.querySelector(`[data-adv-tab="${advTab}"]`)?.focus();}
- function updateAdvancedSummary(){const s=workspace.settings,out=$('cm-advanced-summary');if(!out)return;const parts=[],tiktok=s.mode==='tiktok';
-  // TikTok uses neither the compression profile nor the change check, so neither is summarised there.
-  if(s.nameTag)parts.push('метка '+s.nameTag);if(!tiktok&&s.compression&&s.compression!=='custom')parts.push(P.compression[s.compression]?.label||s.compression);
-  if(s.acceleration&&s.acceleration!=='auto')parts.push($('cm-acceleration')?.selectedOptions[0]?.textContent.split(' · ')[0]||s.acceleration);
-  if(s.country)parts.push('регион '+s.country);if(!s.verifyResults&&!tiktok)parts.push('без проверки');
-  out.textContent=parts.length?parts.join(' · '):tiktok?'Имена файлов, метаданные, кодировщик':'Имена файлов, проверка, метаданные, кодирование';}
+ function updateAdvancedSummary(){const s=workspace.settings,btn=$('cm-advanced-open');if(!btn)return;const parts=[],tiktok=s.mode==='tiktok';
+  if(s.nameTag)parts.push('метка '+s.nameTag);if(s.country)parts.push('регион '+s.country);if(!s.verifyResults&&!tiktok)parts.push('без проверки');
+  btn.classList.toggle('has-changes',parts.length>0);
+  const label='Дополнительно'+(parts.length?': '+parts.join(', '):'');btn.title=label;btn.setAttribute('aria-label',label);}
+ function syncQuality(){const t=$('cm-quality-toggle');if(t){t.checked=!!workspace.settings.quality;t.closest('label')?.setAttribute('title',workspace.settings.quality?'Качество: медленнее, чище картинка':'Скорость: максимально быстро на любом компьютере');}}
  on('cm-advanced-open','click',()=>openAdvanced());
  on('cm-advanced-close','click',()=>$('cm-advanced-dialog').close());on('cm-advanced-done','click',()=>$('cm-advanced-dialog').close());
  document.querySelector('.cm-adv-nav')?.addEventListener('click',e=>{const b=e.target.closest('[data-adv-tab]');if(b)selectAdvTab(b.dataset.advTab);});
@@ -323,7 +323,7 @@
  }
  function applyUserPreset(){const p=workspace.userPresets.find(x=>x.id===workspace.activePreset);if(!p)throw Error('Выберите пресет.');checkpoint('пресет «'+p.name+'»');
   const kinds={tails:'tails',intros:'intros',music:'music',tailMusic:'tailMusic'};const r=P.applyPreset(workspace.settings,p,id=>refs.has(id));
-  workspace.settings={...initial,...r.settings,previewFormat:workspace.settings.previewFormat};if(r.library)for(const k of Object.keys(kinds))if(k!=='intros'||p.library?.intros)workspace[k]=r.library[k].filter(v=>refs.get(typeof v==='string'?v:v.id)?.kind===k);
+  workspace.settings=migrateQuality({...initial,...r.settings,previewFormat:workspace.settings.previewFormat});if(r.library)for(const k of Object.keys(kinds))if(k!=='intros'||p.library?.intros)workspace[k]=r.library[k].filter(v=>refs.get(typeof v==='string'?v:v.id)?.kind===k);
   settingsHTML();renderLibrary();updateMode();save();schedulePreview();status('Применён пресет «'+p.name+'»'+(r.missing?' · '+plural(r.missing,'слой отсутствует','слоя отсутствуют','слоёв отсутствуют')+' на этом компьютере':'')+'. Ctrl+Z — отменить.');}
 
  /* ---------- Sources ---------- */
@@ -339,7 +339,7 @@
   $('cm-source-actions').hidden=!all.length&&!hidden;
   $('cm-empty-list').disabled=!all.length;$('cm-restore-list').disabled=!hidden;
   const copies=hiddenCopies(),dropCopies=$('cm-delete-copies');if(dropCopies){dropCopies.hidden=!copies.length;dropCopies.lastChild.textContent='Удалить копии ('+copies.length+')';dropCopies.title='Удалить копии убранных файлов из папки CreoMaker ('+bytes(copies.reduce((a,m)=>a+(m.size||0),0))+'). Исходные файлы не трогаются.';}
-  $('cm-restore-list').lastChild.textContent='Вернуть убранные'+(hidden?' ('+hidden+')':'');$('cm-restore-list').title=hidden?'Вернуть в список '+plural(hidden,'убранный файл','убранных файла','убранных файлов'):'Убранных файлов нет';
+  $('cm-restore-list').hidden=!hidden;$('cm-restore-list').lastChild.textContent='Вернуть'+(hidden?' ('+hidden+')':'');$('cm-restore-list').title=hidden?'Вернуть в список '+plural(hidden,'убранный файл','убранных файла','убранных файлов'):'Убранных файлов нет';
   $('cm-drop').classList.toggle('is-empty',!all.length);
   updateEstimate();}
  /* Media list rows: a small frame, duration and size. Frames are grabbed in the page from the file itself, one at a
@@ -349,16 +349,21 @@
  function mediaInfo(m){const t=thumbs.get(m.id)||{},p=m.probe||{},w=p.width||t.width,h=p.height||t.height,d=p.duration||t.duration;
   if(m.missing)return 'Файл не найден';if(isImage(m))return 'Фото'+(w?' · '+w+'×'+h:'');return [d?clock(d):'',w?w+'×'+h:''].filter(Boolean).join(' · ')||'Видео';}
  function requestThumb(m){if(thumbs.has(m.id)||m.missing||!token)return;thumbs.set(m.id,{pending:true});thumbQueue.push(m);pumpThumbs();}
- async function pumpThumbs(){if(thumbBusy)return;thumbBusy=true;try{while(thumbQueue.length){const m=thumbQueue.shift();let r;try{r=await makeThumb(m);}catch{r={failed:true};}if(!refs.has(m.id))continue;thumbs.set(m.id,r);paintThumb(m);}}finally{thumbBusy=false;}}
- function drawThumb(source,w,h){const c=document.createElement('canvas');c.width=96;c.height=64;const k=Math.max(96/w,64/h),dw=w*k,dh=h*k;c.getContext('2d').drawImage(source,(96-dw)/2,(64-dh)/2,dw,dh);return c.toDataURL('image/jpeg',.72);}
- function makeThumb(m){const url=mediaURL(m.id);
-  if(isImage(m))return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{try{resolve({url:drawThumb(img,img.naturalWidth,img.naturalHeight),width:img.naturalWidth,height:img.naturalHeight});}catch(e){reject(e);}};img.onerror=()=>reject(Error('image'));img.src=url;});
+ async function pumpThumbs(){if(thumbBusy)return;thumbBusy=true;try{while(thumbQueue.length){const m=thumbQueue.shift();let r;try{r=await makeThumb(m);}catch{r={failed:true};}if(!m.url&&!refs.has(m.id))continue;thumbs.set(m.id,r);paintThumb(m);}}finally{thumbBusy=false;}}
+ function drawThumb(source,w,h,fit){const c=document.createElement('canvas');
+  // «contain» keeps the frame's own shape (result cards); «cover» fills a small list thumbnail.
+  if(fit==='contain'){const k=240/Math.max(w,h);c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));c.getContext('2d').drawImage(source,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.78);}
+  c.width=96;c.height=64;const k=Math.max(96/w,64/h),dw=w*k,dh=h*k;c.getContext('2d').drawImage(source,(96-dw)/2,(64-dh)/2,dw,dh);return c.toDataURL('image/jpeg',.72);}
+ function makeThumb(m){const url=m.url||mediaURL(m.id),fit=m.fit;
+  if(m.image??isImage(m))return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{try{resolve({url:drawThumb(img,img.naturalWidth,img.naturalHeight,fit),width:img.naturalWidth,height:img.naturalHeight});}catch(e){reject(e);}};img.onerror=()=>reject(Error('image'));img.src=url;});
   return new Promise((resolve,reject)=>{const v=document.createElement('video');v.muted=true;v.preload='metadata';v.playsInline=true;
    const finish=(r,err)=>{clearTimeout(timer);v.removeAttribute('src');v.load();err?reject(err):resolve(r);},timer=setTimeout(()=>finish(null,Error('timeout')),10000);
    v.addEventListener('loadedmetadata',()=>{v.currentTime=Math.min(2,Math.max(.1,(v.duration||1)*.1));},{once:true});
-   v.addEventListener('seeked',()=>{try{finish({url:drawThumb(v,v.videoWidth,v.videoHeight),duration:v.duration,width:v.videoWidth,height:v.videoHeight});}catch(e){finish(null,e);}},{once:true});
+   v.addEventListener('seeked',()=>{try{finish({url:drawThumb(v,v.videoWidth,v.videoHeight,fit),duration:v.duration,width:v.videoWidth,height:v.videoHeight});}catch(e){finish(null,e);}},{once:true});
    v.addEventListener('error',()=>finish({failed:true,duration:v.duration||0}),{once:true});v.src=url;});}
- function paintThumb(m){const t=thumbs.get(m.id),box=$('cm-files').querySelector(`[data-thumb="${m.id}"]`);if(box&&t?.url)box.innerHTML=`<img src="${t.url}" alt="">`;const meta=$('cm-files').querySelector(`[data-meta="${m.id}"]`);if(meta){const tag=meta.querySelector('.cm-skip-tag');meta.textContent=mediaInfo(m);if(tag)meta.prepend(tag,' ');}}
+ function paintThumb(m){const t=thumbs.get(m.id);if(t?.url)for(const box of document.querySelectorAll(`[data-thumb="${CSS.escape(m.id)}"]`)){const keep=box.querySelector('.cm-output-play');box.innerHTML=`<img src="${t.url}" alt="">`;if(keep)box.append(keep);}
+  if(t&&m.kind)for(const box of document.querySelectorAll(`[data-track-thumb="${CSS.escape(m.id)}"]`)){const portrait=(t.height||0)>(t.width||0);box.classList.toggle('is-portrait',portrait);if(t.url)box.innerHTML=`<img src="${t.url}" alt="">`;}
+  const meta=$('cm-files').querySelector(`[data-meta="${m.id}"]`);if(meta){const tag=meta.querySelector('.cm-skip-tag');meta.textContent=mediaInfo(m);if(tag)meta.prepend(tag,' ');}}
  // Desktop: the real path of a dropped/picked file. Empty in the browser or with an older desktop shell.
  const localPath=file=>{if(!linkFiles||!window.creoDesktop?.getPathForFile)return '';try{return window.creoDesktop.getPathForFile(file)||'';}catch{return '';}};
  const missingNote=m=>m.missing?'Файл не найден: '+(m.location||m.name)+'. Нажмите, чтобы указать его заново.':'';
@@ -424,8 +429,7 @@
   const fps=current.probe.frameRate||30;$('cm-seek').max=current.probe.duration;$('cm-seek').step=String(Math.max(.001,Math.round(1000/fps)/1000));$('cm-seek').disabled=current.probe.image;
   loadEditorValues();updateStage();
   if(showEditor){if(compactPreview.matches)setCompactPreview(true);$('cm-editor').scrollIntoView({block:'nearest'});}
-  if(!current.probe.image)$('cm-original').src=mediaURL(id);else{$('cm-original').pause();$('cm-original').removeAttribute('src');}
-  $('cm-timeline').hidden=true;$('cm-original').hidden=current.probe.image;$('cm-original-image').hidden=!current.probe.image;if(current.probe.image)$('cm-original-image').src=mediaURL(id);
+  $('cm-timeline').hidden=true;
   updateNameExample();await preview();
   if(current?.id===id&&!current.probe.image&&workspace.settings.mode==='clean'&&!busy){try{const key=id+':'+(workspace.settings.previewFormat||workspace.settings.formats[0])+':'+workspace.settings.scale;let image=timelineCache.get(key);
    if(!image){const p=await previewAPI({method:'POST',data:{id,settings:structuredClone(workspace.settings),timeline:true}},()=>current?.id===id&&visible);if(!p)return;image=await readPreview(p.id);timelineCache.set(key,image);if(timelineCache.size>20)timelineCache.delete(timelineCache.keys().next().value);}
@@ -489,7 +493,7 @@
  function positionText(t){const d=current?.probe?.duration;return d&&!current.probe.image?time(t).replace(' с','')+' / '+time(d):time(t);}
  function syncPlayButton(){const b=$('cm-play');if(!b)return;const playing=stagePlaying(),label=playing?'Пауза':'Воспроизвести';b.innerHTML=icon(playing?'pause':'play');b.setAttribute('aria-label',label);b.title=label+' · Пробел';b.classList.toggle('is-playing',playing);}
  function stageFit(){const s=workspace.settings;stageVideo.style.objectFit=s.mode==='clean'?({crop:'cover',letterbox:'contain',stretch:'fill'}[s.scale]||'cover'):'contain';}
- function startStagePlayback(){const e=edit();if(!e||!current||isImage(current)||!token)return;stopInlineAudio();$('cm-original').pause();
+ function startStagePlayback(){const e=edit();if(!e||!current||isImage(current)||!token)return;stopInlineAudio();
   const clean=workspace.settings.mode==='clean',start=clean?e.start:0,end=clean?e.end:current.probe.duration;let t=stageTime();if(t<start-.01||t>=end-.05)t=start;
   const url=mediaURL(current.id);if(stageVideo.dataset.src!==url){stageVideo.src=url;stageVideo.dataset.src=url;}
   stageFit();const vol=Number(workspace.settings.videoVolume??100);stageVideo.volume=Math.min(1,Math.max(0,vol/100));stageVideo.muted=vol===0;
@@ -551,7 +555,7 @@
   for(const btn of lib.querySelectorAll('[data-play-track]')){
    const row=btn.closest('[data-track-id]');
    const active=!!row&&playingTrackKey===row.dataset.kind+':'+row.dataset.trackId&&!inlineAudio.paused;
-   btn.classList.toggle('is-playing',active);
+   btn.classList.toggle('is-playing',active);row?.classList.toggle('is-playing',active);
    btn.setAttribute('aria-pressed',String(active));
    btn.innerHTML=icon(active?'pause':'play');
   }
@@ -573,7 +577,7 @@
   syncPlayingButtons();
   inlineAudio.play().then(()=>{
    syncPlayingButtons();
-   if(name)status('Прослушивание: '+name+' (нажмите повторно для паузы или выберите другой трек)');
+   
   }).catch(()=>{
    stopInlineAudio();
    status('Не удалось воспроизвести аудиофайл.',true);
@@ -627,24 +631,23 @@
 
  /* ---------- Output Directory Settings ---------- */
  let currentOutputRoot='',defaultOutputRoot='',isCustomOutput=false,linkFiles=false,outputMode='folder';
+ /* Long paths keep their start and their last two folders: «D:\…\Креативы\Декабрь». */
+ const shortPath=full=>{const str=String(full||''),parts=str.split(/[\\/]/).filter(Boolean),sep=str.includes('\\')?'\\':'/';if(parts.length<=3||str.length<=34)return str;return parts[0]+sep+'…'+sep+parts.slice(-2).join(sep);};
  function updateOutputDirUI(root,defRoot,isCustom){
   if(root)currentOutputRoot=root;
   if(defRoot)defaultOutputRoot=defRoot;
   if(typeof isCustom==='boolean')isCustomOutput=isCustom;
   else isCustomOutput=Boolean(currentOutputRoot&&defaultOutputRoot&&currentOutputRoot!==defaultOutputRoot);
-  const text=$('cm-output-dir-text'),rootEl=$('cm-root-path'),resetBtn=$('cm-reset-dir-btn');
+  const text=$('cm-output-dir-text'),resetBtn=$('cm-reset-dir-btn');
   const beside=linkFiles&&outputMode==='beside',toggle=$('cm-beside-source');
   if(toggle){toggle.closest('label').hidden=!linkFiles;toggle.checked=beside;}
-  if(text){text.textContent=beside?'рядом с исходником, в папке CreoMaker':currentOutputRoot;text.title=beside?'Результаты сохраняются в подпапку CreoMaker рядом с каждым исходником. Если туда нельзя записать (или файл скопирован внутрь программы), результат пойдёт в: '+currentOutputRoot:currentOutputRoot;}
-  if(rootEl){
-   const full=String(currentOutputRoot||''),parts=full.split(/[\\/]/).filter(Boolean);
-   rootEl.textContent=beside?'Рядом с исходником':parts.length>3?'…'+full.slice(full.length-parts.slice(-3).join('/').length-1):full;
-   rootEl.title=beside?'Результаты сохраняются в подпапку CreoMaker рядом с исходником. Запасная папка: '+full:'Папка вывода: '+full;
-   rootEl.dataset.full=full;
-  }
-  if(resetBtn)resetBtn.hidden=!isCustomOutput;
-  const empty=$('cm-empty-output-path');if(empty){empty.textContent=beside?'подпапку CreoMaker рядом с исходником':currentOutputRoot||'';empty.title=currentOutputRoot||'';}
+  if(text){text.textContent=beside?'Рядом с исходником':shortPath(currentOutputRoot);
+   $('cm-open-root-btn').title=beside?'Каждый результат попадает в папку CreoMaker рядом со своим исходником. Если туда нельзя записать: '+currentOutputRoot:'Открыть папку: '+currentOutputRoot;}
+  if(resetBtn)resetBtn.hidden=!isCustomOutput||beside;
  }
+ function updateLibraryDirUI(){const text=$('cm-library-dir-text');if(!text)return;text.textContent=libraryDir?shortPath(libraryDir):'Медиатека';
+  $('cm-library-folder').title=(libraryDir?'Открыть '+libraryDir:'Открыть папку медиатеки')+'. Положите туда хвосты, вставки и музыку, и они появятся здесь.';}
+ async function openLibraryFolder(kind){const r=await api('open-library-folder',{method:'POST',data:kind?{kind}:{}});if(!libraryDir){libraryDir=r.path;updateLibraryDirUI();}}
  function openOutputDirDialog(){
   const dlg=$('cm-dir-dialog'),inp=$('cm-dir-input'),hint=$('cm-dir-hint'),err=$('cm-dir-error');
   if(!dlg)return;
@@ -709,8 +712,14 @@
  window.changeOutputDir=browseOutputDir;
  window.openOutputDir=openRootFolder;
 
+ /* Where a library file comes from, in two words. */
+ const originLabel=m=>m.missing?'Файл не найден':String(m.source||'').startsWith('folder/')?'Из папки':m.builtin?'Встроенный':m.linked?'На месте':'Добавлен';
  function renderLibrary(){for(const kind of ['tails','intros','music','tailMusic']){const selected=workspace[kind];const files=media.filter(m=>m.kind===kind);const order=new Map(selected.map((v,i)=>[typeof v==='string'?v:v.id,i]));files.sort((a,b)=>(order.get(a.id)??10000)-(order.get(b.id)??10000));
-  $('cm-'+kind+'-list').innerHTML=files.map(m=>{const found=selected.find(v=>(typeof v==='string'?v:v.id)===m.id);return `<div class="cm-track" data-track-id="${m.id}" data-kind="${kind}"><input type="checkbox" aria-label="Использовать ${esc(m.name)}" ${found?'checked':''}><span class="cm-track-name" title="${esc(m.missing?missingNote(m):m.location||m.source||'Добавленный файл')}">${esc(m.name)}<small>${m.builtin?'Из CreoMaker':m.missing?'Файл не найден':m.linked?'На месте, без копии':'На устройстве'}</small></span>${m.missing?`<button type="button" class="cm-badge cm-badge-missing" data-relink-file>нет файла</button>`:''}${idKinds.has(kind)?`<button type="button" class="icon-button" data-order="-1" aria-label="Переместить ${kind==='intros'?'вставку':'хвост'} ${esc(m.name)} выше"><span class="cm-up">${icon('chevron')}</span></button><button type="button" class="icon-button" data-order="1" aria-label="Переместить ${kind==='intros'?'вставку':'хвост'} ${esc(m.name)} ниже"><span class="cm-down">${icon('chevron')}</span></button>`:`<label class="cm-volume"><input type="number" min="0" max="200" value="${found?.volume??8}" aria-label="Громкость ${esc(m.name)}, %">%</label>`}${kind==='music'?`<button type="button" class="icon-button cm-play-mix" data-play-mix aria-label="Прослушать вместе с видео: ${esc(m.name)}" title="Прослушать вместе с видео">${icon('film')}</button>`:''}<button type="button" class="icon-button" data-play-track aria-label="Прослушать или посмотреть ${esc(m.name)}">${icon('play')}</button></div>`;}).join('')||'<p class="hint">Здесь пока нет файлов.</p>';
+  const video=idKinds.has(kind),noun=kind==='intros'?'вставку':'хвост';
+  $('cm-'+kind+'-list').innerHTML=files.map(m=>{const found=selected.find(v=>(typeof v==='string'?v:v.id)===m.id);
+   let thumb='';if(video){const t=thumbs.get(m.id);if(!t&&!m.missing)requestThumb({id:m.id,kind,url:mediaURL(m.id),image:false});thumb=`<span class="cm-thumb${t&&(t.height||0)>(t.width||0)?' is-portrait':''}" data-track-thumb="${m.id}">${t?.url?`<img src="${t.url}" alt="">`:icon('film')}</span>`;}
+   else thumb=`<span class="cm-thumb is-audio">${icon('music')}</span>`;
+   return `<div class="cm-track" data-track-id="${m.id}" data-kind="${kind}"><input type="checkbox" aria-label="Использовать ${esc(m.name)}" ${found?'checked':''}>${thumb}<span class="cm-track-name" title="${esc(m.missing?missingNote(m):m.location||m.name)}">${esc(m.name.replace(/\.[^.]+$/,''))}<small>${originLabel(m)}</small></span>${m.missing?`<button type="button" class="cm-badge cm-badge-missing" data-relink-file>нет файла</button>`:''}${video?`<button type="button" class="icon-button" data-order="-1" aria-label="Переместить ${noun} ${esc(m.name)} выше" title="Выше"><span class="cm-up">${icon('chevron')}</span></button><button type="button" class="icon-button" data-order="1" aria-label="Переместить ${noun} ${esc(m.name)} ниже" title="Ниже"><span class="cm-down">${icon('chevron')}</span></button>`:`<label class="cm-volume" title="Громкость"><input type="number" min="0" max="200" value="${found?.volume??8}" aria-label="Громкость ${esc(m.name)}, %">%</label>`}${kind==='music'?`<button type="button" class="icon-button cm-play-mix" data-play-mix aria-label="Прослушать вместе с видео: ${esc(m.name)}" title="Вместе с видео">${icon('film')}</button>`:''}<button type="button" class="icon-button" data-play-track aria-label="${video?'Посмотреть':'Прослушать'} ${esc(m.name)}" title="${video?'Посмотреть':'Прослушать'}">${icon('play')}</button></div>`;}).join('')||'<p class="hint">Пусто. Нажмите «Добавить» или положите файлы в папку.</p>';
   $('cm-'+kind+'-count').textContent=selected.length+' / '+files.length;}
   syncPlayingButtons();renderIntroPicks();updateTailFields();updateEstimate();checkAssetsStatus();}
  /* Intros are chosen right under the «Начальная вставка» switch; the Library keeps the full list and order. */
@@ -723,7 +732,7 @@
  function updateEstimate(){if(!loaded&&!opening)return;const p=plan(),s=workspace.settings,n=p.included.length,queued=jobs.filter(j=>j.status==='queued').length;
   $('cm-estimate').textContent=p.total?'На выходе: '+plural(p.total,'файл','файла','файлов'):'';
   $('cm-plan-line').textContent=n?(s.mode==='tiktok'?plural(n,'видео','видео','видео')+' · '+mbps(s.tiktokBitrate)+(p.bytes?' · ≈ '+bytes(p.bytes):''):s.mode==='clean'?plural(n,'видео','видео','видео')+' × '+plural(p.formats.length,'формат','формата','форматов'):plural(n,'файл','файла','файлов')+' × '+plural(p.copies,'копия','копии','копий'))+(p.skipped.length?' · пропуск фото: '+p.skipped.length:''):'';
-  const sel=selectedMedia(),usable=videoOnly()?sel.filter(m=>!isImage(m)):sel,skippedPhotos=sel.length-usable.length;$('cm-input-count').hidden=!sel.length;$('cm-input-count').innerHTML='<span class="cm-count-prefix">В пакете: </span>'+usable.length+'<span class="cm-count-total"> из '+visibleInputs().length+'</span>';$('cm-input-count').setAttribute('aria-label','В пакете: '+usable.length);$('cm-input-count').title=skippedPhotos?'Ещё '+plural(skippedPhotos,'фото','фото','фото')+' отмечено, в «'+modeNames[s.mode]+'» фото пропускаются':'';
+  const sel=selectedMedia(),usable=videoOnly()?sel.filter(m=>!isImage(m)):sel,skippedPhotos=sel.length-usable.length;$('cm-input-count').hidden=!sel.length;$('cm-input-count').textContent=usable.length+' / '+visibleInputs().length;$('cm-input-count').setAttribute('aria-label','В пакете: '+usable.length);$('cm-input-count').title=skippedPhotos?'Ещё '+plural(skippedPhotos,'фото','фото','фото')+' отмечено, в «'+modeNames[s.mode]+'» фото пропускаются':'';
   const reason=runBlockers(p);$('cm-run').hidden=busy;$('cm-queue').hidden=!busy;$('cm-run').textContent=runLabel(s.mode);$('cm-run').classList.toggle('cm-run-tiktok',s.mode==='tiktok');
   if((s.mode!=='clean'||p.formats.length)&&$('cm-status').textContent==='Нужен хотя бы один формат.')status('');
   $('cm-run').disabled=$('cm-queue').disabled=!!reason;if($('cm-plan-open'))$('cm-plan-open').disabled=!sel.length;
@@ -758,7 +767,7 @@
    if(j.status==='completed')runFeedback('Готово · '+plural(j.outputs.length,'файл','файла','файлов'),'ready');
    else runFeedback(j.error||j.label,j.status==='cancelled'?'':'error');
   }
-  $('cm-cancel').disabled=!busy;renderActive();updateEstimate();renderJobs();if(was&&!busy&&current)schedulePreview();}
+  $('cm-cancel').disabled=$('cm-cancel').hidden=!busy;renderActive();updateEstimate();renderJobs();if(was&&!busy&&current)schedulePreview();}
  function renderActive(){const j=jobs.find(v=>v.status==='running');$('cm-launch-progress').hidden=!j;if(!j)return;$('cm-active-progress').value=Math.round(j.progress*100);$('cm-active-label').textContent=Math.round(j.progress*100)+'% · '+j.outputs.length+' из '+(j.total||'?')+' · '+j.label;}
  /* A job is named after what it processed, so a list of jobs is not a column of identical «mode · date» rows. */
  const jobWhen=j=>(modeNames[j.mode]||modeNames.clean)+' · '+new Date(j.createdAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -774,15 +783,16 @@
   const result = output.verification;
   if (!result) return '';
   const labels = {pending:'Проверяется',verified:'Изменения подтверждены',warning:'Есть совпадения',unavailable:'Проверка не завершена'};
+  const shortLabels = {pending:'Проверка',verified:'Проверено',warning:'Совпадения',unavailable:'Не проверено'};
   const matched = (result.checks||[]).filter(check=>check.state==='same'||check.state==='unavailable').map(check=>check.label.toLowerCase());
   const label = result.status==='warning'&&matched.length ? 'Совпало: '+matched.slice(0,2).join(', ')+(matched.length>2?' и ещё '+(matched.length-2):'') : labels[result.status]||result.status;
   const states = {changed:'Изменено',same:'Совпало',na:'Не применяется',unavailable:'Не измерено'};
   const reportURL='/api/creo/verification?job='+encodeURIComponent(job.id)+'&name='+encodeURIComponent(output.name)+'&token='+token+'&download=1';
-  return '<details class="cm-verification"><summary class="cm-verification-'+esc(result.status)+'">'+esc(label)+'</summary>'+
+  return '<details class="cm-verification"><summary class="cm-verification-'+esc(result.status)+'" title="'+esc(label)+'">'+esc(shortLabels[result.status]||label)+'</summary><div class="cm-verification-body"><strong>'+esc(label)+'</strong>'+
    (result.error?'<p class="error">'+esc(result.error)+'</p>':'')+
    '<ul>'+(result.checks||[]).map(check=>'<li><span class="cm-check-label">'+esc(check.label)+'</span><span class="cm-check-state '+esc(check.state)+'">'+esc(states[check.state])+'</span><small>'+esc(check.message)+'</small></li>').join('')+'</ul>'+
    (result.sourceSha256?'<p>SHA-256 исходника<code>'+esc(result.sourceSha256)+'</code></p><p>SHA-256 результата<code>'+esc(result.outputSha256)+'</code></p>':'')+
-   (result.report?'<a class="button small quiet" href="'+esc(reportURL)+'" download>Скачать отчёт JSON</a>':'')+'</details>';
+   (result.report?'<a class="button small quiet" href="'+esc(reportURL)+'" download>Отчёт JSON</a>':'')+'</div></details>';
  }
  function renderJobs(){const chosen=jobs.find(j=>j.id===selectedJob)||jobs[0],queued=jobs.filter(j=>j.status==='queued').length;
   $('cm-delivery').hidden=!chosen;
@@ -791,20 +801,23 @@
   $('cm-jobs').innerHTML=jobs.map(j=>`<button type="button" class="cm-job ${chosen?.id===j.id?'active':''}" data-job="${j.id}" aria-pressed="${chosen?.id===j.id}" title="${esc((j.sources||[]).map(v=>v.name).join(', '))}"><strong>${esc(jobName(j))}</strong><small class="cm-job-when">${esc(jobWhen(j))}</small><small><span class="cm-state is-${j.status}">${esc(statusLabels[j.status]||j.status)}${j.status==='queued'&&j.queuePosition?' · '+j.queuePosition:''}</span> ${j.total?j.outputs.length+' / '+plural(j.total,'файл','файла','файлов'):plural(j.outputs.length,'файл','файла','файлов')}${j.summary?.preset?' · '+esc(j.summary.preset):''}</small></button>`).join('')||'<p class="hint">Здесь появятся задачи обработки.</p>';
   if(!chosen){$('cm-job-title').textContent='Пока нет задач';for(const id of ['cm-folder','cm-export-folder','cm-delete-job','cm-reuse-job','cm-retry-job'])$(id)&&($(id).disabled=true);$('cm-job-cancel').hidden=true;return;}
   selectedJob=chosen.id;const active=chosen.status==='running'||chosen.status==='queued';
-  $('cm-job-title').textContent=$('cm-job-title').title=jobTitle(chosen)+' · '+(statusLabels[chosen.status]||chosen.status);
-  if($('cm-job-meta'))$('cm-job-meta').textContent=jobMeta(chosen);
+  $('cm-job-title').textContent=jobName(chosen);$('cm-job-title').title=(chosen.sources||[]).map(v=>v.name).join(', ');
+  if($('cm-job-meta')){$('cm-job-meta').textContent=[statusLabels[chosen.status]||chosen.status,jobWhen(chosen),jobMeta(chosen)].join(' · ');$('cm-job-meta').title=$('cm-job-meta').textContent;}
   $('cm-progress').hidden=!active;$('cm-progress').value=chosen.progress*100;
-  $('cm-progress-label').textContent=chosen.status==='queued'?'Ждёт своей очереди'+(chosen.queuePosition?' · позиция '+chosen.queuePosition:''):active?Math.round(chosen.progress*100)+'% · '+chosen.label:chosen.label;
+  // A finished job needs no «Готово» line: the status already says it. Warnings and errors stay.
+  $('cm-progress-label').textContent=chosen.status==='queued'?'Ждёт своей очереди'+(chosen.queuePosition?' · позиция '+chosen.queuePosition:''):active?Math.round(chosen.progress*100)+'% · '+chosen.label:chosen.status==='completed'&&!/замечани/i.test(chosen.label||'')?'':chosen.label;
   $('cm-job-error').hidden=!chosen.error;$('cm-job-error').textContent=chosen.error?'Ошибка: '+chosen.error:'';
   $('cm-log').textContent=(chosen.logs||[]).map(l=>new Date(l.time).toLocaleTimeString('ru-RU')+'  '+l.text).join('\n')+(chosen.error?'\n'+chosen.error:'');$('cm-output-path').textContent=chosen.outputDir;
-  $('cm-results').innerHTML=groupOutputs(chosen).map(g=>`<section class="cm-result-group"><header><strong>${esc(g.name)}</strong><span class="hint">${plural(g.outputs.length,'файл','файла','файлов')}</span>${g.id&&refs.has(g.id)?`<button type="button" class="cm-text-button" data-open-source="${esc(g.id)}">Открыть в редакторе</button>`:''}</header>${g.outputs.map(o=>`<div class="cm-output"><div><strong>${esc(o.name)}</strong><small>${o.width} × ${o.height} · ${bytes(o.size)}${o.duration?' · '+time(o.duration):''}${o.bitrate?' · '+mbps(o.bitrate):''}</small>${verificationHTML(o,chosen)}</div><button type="button" class="icon-button" data-preview-output="${esc(o.name)}" data-source="${esc(g.id||'')}" aria-label="Посмотреть ${esc(o.name)}">${icon('eye')}</button>${window.creoDesktop?.isDesktop?`<button type="button" class="button small quiet" data-reveal-output="${esc(o.name)}" title="Показать файл в папке">${icon('folder')}Показать в папке</button>`:`<a class="button small quiet" href="${esc(outputURL(chosen.id,o.name,true))}" download aria-label="Скачать ${esc(o.name)}">${icon('download')}Скачать</a>`}</div>`).join('')}</section>`).join('')||(terminal.has(chosen.status)?'<p class="hint">Готовых файлов нет.</p>':'');
-  $('cm-folder').disabled=chosen.status==='queued';$('cm-export-folder').hidden=!window.showDirectoryPicker;$('cm-export-folder').disabled=!chosen.outputs.length;
+  const desktop=!!window.creoDesktop?.isDesktop;
+  $('cm-results').innerHTML=groupOutputs(chosen).map(g=>`<section class="cm-result-group"><header><strong>${esc(g.name)}</strong><span class="pill">${g.outputs.length}</span>${g.id&&refs.has(g.id)?`<button type="button" class="cm-text-button" data-open-source="${esc(g.id)}">${icon('edit_pen')}В монтаж</button>`:''}</header><div class="cm-output-grid">${g.outputs.map(o=>{const key='out:'+chosen.id+':'+o.name,image=/\.(png|jpe?g|webp|bmp|tiff)$/i.test(o.name),t=thumbs.get(key);if(!t)requestThumb({id:key,url:outputURL(chosen.id,o.name),image,fit:'contain'});
+   return `<div class="cm-output">${verificationHTML(o,chosen)}<button type="button" class="cm-output-thumb" data-thumb="${esc(key)}" data-preview-output="${esc(o.name)}" data-source="${esc(g.id||'')}" aria-label="Посмотреть ${esc(o.name)}">${t?.url?`<img src="${t.url}" alt="">`:icon(image?'scene':'film')}<span class="cm-output-play">${icon('play')}</span></button><div class="cm-output-body"><div class="cm-output-text"><strong title="${esc(o.name)}">${esc(o.name)}</strong><small>${o.width}×${o.height} · ${bytes(o.size)}${o.duration?' · '+time(o.duration):''}</small></div>${desktop?`<button type="button" class="icon-button" data-reveal-output="${esc(o.name)}" aria-label="Показать в папке" title="Показать в папке">${icon('reveal')}</button>`:`<a class="icon-button" href="${esc(outputURL(chosen.id,o.name,true))}" download aria-label="Скачать ${esc(o.name)}" title="Скачать">${icon('download')}</a>`}</div></div>`;}).join('')}</div></section>`).join('')||(terminal.has(chosen.status)?'<p class="hint">Готовых файлов нет.</p>':'');
+  $('cm-folder').disabled=chosen.status==='queued';$('cm-export-folder').hidden=desktop||!window.showDirectoryPicker;$('cm-export-folder').disabled=!chosen.outputs.length;
   if($('cm-delete-job'))$('cm-delete-job').disabled=active;
-  $('cm-reuse-job').disabled=false;$('cm-retry-job').disabled=active;$('cm-retry-job').lastChild.textContent=busy?'Повторить в очереди':'Повторить';
+  $('cm-reuse-job').disabled=false;$('cm-retry-job').disabled=active;{const label=busy?'Повторить в очереди':'Повторить';$('cm-retry-job').title=label;$('cm-retry-job').setAttribute('aria-label',label);}
   $('cm-job-cancel').hidden=!active;$('cm-job-cancel').textContent=chosen.status==='queued'?'Убрать из очереди':'Остановить';}
  function events(){source?.close();source=new EventSource('/api/creo/events?token='+token);source.addEventListener('job',e=>jobEvent(JSON.parse(e.data)));source.addEventListener('assets-progress',e=>updateAssetsProgressUI(JSON.parse(e.data)));source.onerror=()=>status('Связь с локальным обработчиком прервана. Проверьте, запущен ли start.cmd.',true);}
  async function reuseJob(){const r=await api('job-request?id='+encodeURIComponent(selectedJob));checkpoint('настройки задачи');const missing=[];
-  const settings={...r.settings};delete settings.encoder;delete settings.tailMode;delete settings.musicMode;workspace.settings={...initial,...settings};
+  const settings={...r.settings};delete settings.encoder;delete settings.tailMode;delete settings.musicMode;workspace.settings=migrateQuality({...initial,...settings});
   const keep=(id,kind)=>{const ok=refs.get(id)?.kind===kind;if(!ok)missing.push(id);return ok;};
   workspace.selected=(r.inputs||[]).filter(id=>keep(id,'inputs'));workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(id=>!workspace.selected.includes(id));
   if(settings.mode!=='tiktok'){workspace.tails=(r.tails||[]).filter(id=>keep(id,'tails'));workspace.intros=(r.intros||[]).filter(id=>keep(id,'intros'));for(const k of ['music','tailMusic'])workspace[k]=(r[k]||[]).filter(v=>keep(v.id,k));}
@@ -820,31 +833,24 @@
    platform=catalog.platform||'win32';configurePlatform();media=catalog.media;refs.clear();media.forEach(m=>refs.set(m.id,m));jobs=catalog.jobs;busy=jobs.some(j=>j.status==='running');available=!!catalog.available;const saved=await workspaceStore.getSetting('creoWorkspace');let dropped=[];
    if(saved&&saved.settings){
      const s={...initial,...saved.settings};
-     if(!s._speedVersion||s._speedVersion<2){
-      s.acceleration='auto';
-      s.preset='ultrafast';
-      s.crf=28;
-      s.threads=0;
-      s.noise=false;
-      s.bitrateEnabled=false;
-      s._speedVersion=2;
-     }
+     if(!s._speedVersion||s._speedVersion<2){s.noise=false;s._speedVersion=2;}
+     migrateQuality(s);
      workspace={...blankWorkspace(),...saved,settings:s};workspace.selected=workspace.selected.filter(id=>refs.has(id));for(const kind of ['tails','intros','music','tailMusic'])workspace[kind]=(workspace[kind]||[]).filter(v=>refs.has(typeof v==='string'?v:v.id));
     const n=P.normalizePresets(saved.userPresets);workspace.userPresets=n.presets;dropped=n.dropped;if(dropped.length)workspace.rejectedPresets=[...(saved.rejectedPresets||[]),...(saved.userPresets||[]).filter(p=>!n.presets.some(x=>x.id===p?.id))].slice(-40);save();}
    else{workspace=blankWorkspace();workspace.selected=visibleInputs().map(m=>m.id);for(const kind of ['tails','music','tailMusic'])workspace[kind]=media.filter(m=>m.kind===kind).map(m=>kind==='tails'?m.id:{id:m.id,volume:8});workspace.intros=[];}
-   history.clear();loaded=true;$('cm-ffmpeg').textContent=available?'FFmpeg готов · локально':'FFmpeg не найден';linkFiles=!!catalog.linkFiles;outputMode=catalog.outputMode||'folder';updateOutputDirUI(catalog.outputRoot,catalog.defaultOutputRoot,catalog.isCustomOutput);
-   settingsHTML();renderFiles();renderLibrary();updateMode();renderActive();renderJobs();$('cm-cancel').disabled=!busy;updateUndo();if(visible)events();
+   history.clear();loaded=true;engineStatus();setTimeout(()=>{if(available)detectHardware();},2500);linkFiles=!!catalog.linkFiles;libraryDir=catalog.libraryDir||'';updateLibraryDirUI();outputMode=catalog.outputMode||'folder';updateOutputDirUI(catalog.outputRoot,catalog.defaultOutputRoot,catalog.isCustomOutput);
+   settingsHTML();renderFiles();renderLibrary();updateMode();renderActive();renderJobs();$('cm-cancel').disabled=$('cm-cancel').hidden=!busy;updateUndo();if(visible)events();
    // Reopening the app shows a clip right away instead of an empty viewer over a full batch.
    if(!current)showFirstClip();
    status(!available?'FFmpeg не найден. Запустите CreoMaker через файл запуска.':dropped.length?'Повреждённые пресеты не загружены ('+dropped.map(d=>d.name).join(', ')+'). Остальные настройки восстановлены.':'',!available||!!dropped.length);
   })().catch(e=>{loaded=false;throw e;}).finally(()=>{opening=null;});return opening;}
- function setVisible(value){visible=value;if(!value){previewSerial++;frameReady=false;clearTimeout(previewTimer);stopInlineAudio();resetStageVideo();for(const id of ['cm-player-dialog','cm-plan-dialog','cm-advanced-dialog','cm-confirm-dialog'])if($(id)?.open)$(id).close();$('cm-original').pause();$('cm-player').pause();source?.close();source=null;}}
+ function setVisible(value){visible=value;if(!value){previewSerial++;frameReady=false;clearTimeout(previewTimer);stopInlineAudio();resetStageVideo();for(const id of ['cm-player-dialog','cm-plan-dialog','cm-advanced-dialog','cm-confirm-dialog'])if($(id)?.open)$(id).close();$('cm-player').pause();source?.close();source=null;}}
  async function close(){$('cm-meta-status').textContent='';$('cm-meta-fields').replaceChildren();
   uploadController?.abort();if(importTask)await importTask.catch(()=>{});if(opening)await opening.catch(()=>{});setVisible(false);if(!loaded&&!token)return;if(loaded)await persist().catch(()=>{});source?.close();
   if(token)await api('session',{method:'DELETE'}).catch(()=>{});token=null;previewSerial++;timelineCache.clear();sourceCache.clear();thumbs.clear();thumbQueue.length=0;history.clear();sessionStorage.removeItem('creoToken');loaded=false;current=null;media=[];jobs=[];refs.clear();workspace=blankWorkspace();closePresetForm();closeCopyPanel();
   for(const id of ['cm-files','cm-results','cm-jobs','cm-log','cm-zones','cm-tails-list','cm-intros-list','cm-music-list','cm-tailMusic-list','cm-plan-list','cm-plan-warnings','cm-user-preset'])$(id)?.replaceChildren();
   for(const id of ['cm-original','cm-player','cm-frame','cm-original-image','cm-player-image','cm-timeline','cm-source-frame'])$(id)?.removeAttribute('src');if($('cm-player-image'))$('cm-player-image').hidden=true;if($('cm-player'))$('cm-player').hidden=true;
-  for(const id of ['cm-selected-name','cm-player-name','cm-output-path','cm-root-path','cm-progress-label','cm-status','cm-job-title','cm-job-error','cm-preset-state','cm-run-reason','cm-active-label']){const el=$(id);if(el)el.textContent='';}
+  for(const id of ['cm-selected-name','cm-player-name','cm-output-path','cm-progress-label','cm-status','cm-job-title','cm-job-error','cm-preset-state','cm-run-reason','cm-active-label']){const el=$(id);if(el)el.textContent='';}
   clearToast();
   $('cm-launch-progress').hidden=true;runFeedback();updateStage();renderJobs();}
 
@@ -898,7 +904,6 @@
     if(current)selectFile(current.id);
     else{
      previewSerial++;clearTimeout(previewTimer);
-     $('cm-original').pause();$('cm-original').removeAttribute('src');
      $('cm-selected-name').textContent='Выберите исходник';
      updateStage();
     }
@@ -920,8 +925,8 @@
   if(key){if(key==='outputFps')e.target.setCustomValidity(Number(e.target.value)>0&&Number(e.target.value)<12?'Укажите 0 или от 12 до 60 кадров/с.':'');if(!e.target.checkValidity()){e.target.reportValidity();return;}checkpoint('параметр','setting:'+key);workspace.settings[key]=e.target.type==='checkbox'?e.target.checked:e.target.tagName==='SELECT'?e.target.value:Number(e.target.value);profileStatus();save();updateEstimate();if(key==='compression')settingsHTML();else if(workspace.settings.mode==='unique')schedulePreview();}
   if(e.target.dataset.format){const next=[...$('cm-formats').querySelectorAll('input:checked')].map(c=>c.dataset.format);if(!next.length){e.target.checked=true;status('Нужен хотя бы один формат.',true);return;}status('');checkpoint('форматы');workspace.settings.formats=next;save();updateEstimate();updateCaptions();updateCropGuide();schedulePreview();}
  });
- for(const [id,key]of [['cm-scale','scale'],['cm-noise','noise'],['cm-bitrate-enabled','bitrateEnabled'],['cm-bitrate','bitrate'],['cm-tailmix','tailmix'],['cm-intro','intro'],['cm-music-mix','musicMix'],['cm-music-normalize','musicNormalize'],['cm-tail-no-music','tailNoMusic'],['cm-tail-seconds','tailSeconds'],['cm-fade','fade'],['cm-flip','flip'],['cm-metadata','metadata'],['cm-acceleration','acceleration'],['cm-country','country'],['cm-metadata-title','metadataTitle']])
-  on(id,'change',e=>{if(!e.target.checkValidity()){e.target.reportValidity();return;}checkpoint('параметр','setting:'+key);workspace.settings[key]=e.target.type==='checkbox'?e.target.checked:(e.target.tagName==='SELECT'||e.target.type==='text'&&!e.target.dataset.decimal)?e.target.value:Number(e.target.value);profileStatus();if(key==='bitrateEnabled'){$('cm-bitrate').disabled=!e.target.checked;$('cm-bitrate-field').classList.toggle('is-off',!e.target.checked);}
+ for(const [id,key]of [['cm-scale','scale'],['cm-noise','noise'],['cm-tailmix','tailmix'],['cm-intro','intro'],['cm-music-mix','musicMix'],['cm-music-normalize','musicNormalize'],['cm-tail-no-music','tailNoMusic'],['cm-tail-seconds','tailSeconds'],['cm-fade','fade'],['cm-flip','flip'],['cm-metadata','metadata'],['cm-country','country'],['cm-metadata-title','metadataTitle']])
+  on(id,'change',e=>{if(!e.target.checkValidity()){e.target.reportValidity();return;}checkpoint('параметр','setting:'+key);workspace.settings[key]=e.target.type==='checkbox'?e.target.checked:(e.target.tagName==='SELECT'||e.target.type==='text'&&!e.target.dataset.decimal)?e.target.value:Number(e.target.value);profileStatus();
    // Turning the intro on with nothing chosen picks the first intro, so the switch never leads to a blocked run.
    if(key==='intro'&&e.target.checked&&!workspace.intros.length){const first=media.find(m=>m.kind==='intros'&&!m.missing);if(first){workspace.intros=[first.id];renderLibrary();}}
    save();updateEstimate();updateTrimUI();if(['tailmix','intro','musicMix','tailNoMusic','tailSeconds','fade'].includes(key)){updateTailFields();syncTailPills();}if(['scale','noise','flip'].includes(key)){updateCaptions();updateCropGuide();schedulePreview();}});
@@ -996,9 +1001,8 @@
  on('cm-strength','change',e=>{if(!current)return;if(!e.target.checkValidity()){e.target.reportValidity();return;}checkpoint('сила размытия');edit().strength=Number(e.target.value);save();schedulePreview();});
  on('cm-use-start','click',()=>{if(current)setTrim('start',roundTime(edit().time||0));});on('cm-use-end','click',()=>{if(current)setTrim('end',roundTime(edit().time||0));});
  on('cm-quick-in','click',()=>{if(current)setTrim('start',roundTime(edit().time||0));});on('cm-quick-out','click',()=>{if(current)setTrim('end',roundTime(edit().time||0));});
- on('cm-clear-blur','click',()=>{if(!current||!edit().zones.length)return;checkpoint('очистка зон');edit().zones=[];save();renderZones();renderFiles();return preview();});
  on('cm-quick-clear-zones','click',()=>{if(!current||!edit().zones.length)return;checkpoint('очистка зон');edit().zones=[];save();renderZones();renderFiles();return preview();});
- on('cm-empty-pick','click',()=>$('cm-pick-inputs').click());
+ on('cm-empty-pick','click',()=>$('cm-pick-inputs').click());on('cm-drop-pick','click',()=>$('cm-pick-inputs').click());
  on('cm-toggle-all-files','click',()=>{
   const all=visibleInputs();if(!all.length)return;
   checkpoint('выбор всех файлов');
@@ -1006,12 +1010,8 @@
   workspace.selected=allChecked?[]:all.map(m=>m.id);
   save();renderFiles();
  });
- on('cm-library-toggle-all','click',()=>{
-  const panels=[...document.querySelectorAll('.cm-layers-grid > details')];
-  const anyClosed=panels.some(d=>!d.open);
-  panels.forEach(d=>{d.open=anyClosed;});
-  $('cm-library-toggle-all').lastChild.textContent=anyClosed?'Свернуть списки':'Развернуть списки';
- });
+ on('cm-library-folder','click',()=>openLibraryFolder());
+ document.querySelector('.cm-layers-grid')?.addEventListener('click',e=>{const b=e.target.closest('[data-library-folder]');if(!b)return;e.preventDefault();openLibraryFolder(b.dataset.libraryFolder).catch(err=>status(userMessage(err),true));});
  on('cm-reset-edit','click',()=>{if(!current)return;checkpoint('сброс монтажа');workspace.edits[current.id]={start:0,end:current.probe.duration,strength:18,zones:[],time:edit()?.time||0};loadEditorValues();save();renderFiles();schedulePreview();status('Монтаж файла сброшен. Ctrl+Z — вернуть.');});
  on('cm-copy-edit','click',()=>$('cm-copy-panel').hidden?openCopyPanel():closeCopyPanel());on('cm-copy-cancel','click',()=>{closeCopyPanel();$('cm-copy-edit').focus();});on('cm-copy-apply','click',applyCopy);
  $('cm-copy-panel').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closeCopyPanel();$('cm-copy-edit').focus();}});
@@ -1053,10 +1053,8 @@
  on('cm-job-cancel','click',async()=>{const j=jobs.find(v=>v.id===selectedJob);if(j&&(j.status==='running'||j.status==='queued'))await api('cancel',{method:'POST',data:{id:j.id}});});
  on('cm-jobs','click',e=>{const b=e.target.closest('[data-job]');if(b){selectedJob=b.dataset.job;renderJobs();}});
  on('cm-folder','click',async()=>{const r=await api('open-folder',{method:'POST',data:{id:selectedJob}});status('Папка передана Проводнику: '+r.path);});
- on('cm-change-dir-btn','click',browseOutputDir);on('cm-empty-output-change','click',browseOutputDir);
- on('cm-footer-change-dir','click',browseOutputDir);
+ on('cm-change-dir-btn','click',browseOutputDir);
  on('cm-open-root-btn','click',openRootFolder);
- on('cm-root-path','click',openRootFolder);
  on('cm-reset-dir-btn','click',()=>setOutputDir(''));
  on('cm-beside-source','change',e=>setOutputMode(e.target.checked).catch(err=>{e.target.checked=!e.target.checked;throw err;}));
  on('cm-pick-relink','change',async e=>{const file=e.target.files[0];e.target.value='';await relinkPicked(file);});
@@ -1078,26 +1076,11 @@
  on('cm-dir-reset-btn','click',()=>setOutputDir(''));
  on('cm-dir-cancel-btn','click',closeOutputDirDialog);
  on('cm-dir-modal-close','click',closeOutputDirDialog);
- on('cm-copy-path','click',async()=>{const j=jobs.find(j=>j.id===selectedJob);await navigator.clipboard.writeText(j?.outputDir||$('cm-root-path').dataset.full||$('cm-root-path').textContent);status('Путь папки скопирован.');});
- on('cm-apply-max-speed','click',()=>{
-  checkpoint('режим максимальной скорости');
-  const s=workspace.settings;
-  s.acceleration='auto';
-  s.preset='ultrafast';
-  s.crf=28;
-  s.threads=0;
-  s.noise=false;
-  s.bitrateEnabled=false;
-  s.compression='custom';
-  s._speedVersion=2;
-  configurePlatform();
-  settingsHTML();
-  save();
-  updateEstimate();
-  status('⚡ Включён режим максимальной скорости: GPU-ускорение (авто) · ultrafast · все ядра · CRF 28');
- });
- on('cm-detect-gpu','click',async()=>{$('cm-detect-gpu').disabled=true;status('Проверяем аппаратное ускорение коротким тестом…');try{const h=await api('hardware');const readable=h.available.map(a=>a==='h264_videotoolbox'?'Apple VideoToolbox':a==='h264_nvenc'?'NVIDIA NVENC':a==='h264_amf'?'AMD AMF':a==='h264_qsv'?'Intel QSV':a);$('cm-hardware').textContent=readable.length?'Доступно: '+readable.join(', '):'Аппаратный кодировщик недоступен · CPU (x264)';status('Проверка завершена: '+(readable[0]||'CPU'));}finally{$('cm-detect-gpu').disabled=false;}});
- on('cm-empty-list','click',async()=>{if(busy||importTask)throw Error('Дождитесь обработки или загрузки.');checkpoint('скрытие списка');workspace.hiddenSelected=[...new Set([...(workspace.hiddenSelected||[]).filter(id=>(workspace.hiddenInputs||[]).includes(id)),...workspace.selected])];workspace.hiddenInputs=media.filter(m=>m.kind==='inputs').map(m=>m.id);workspace.selected=[];current=null;previewSerial++;clearTimeout(previewTimer);$('cm-original').pause();$('cm-original').removeAttribute('src');$('cm-selected-name').textContent='Выберите исходник';await persist();renderFiles();updateStage();status('Список очищен. Файлы остались в локальной библиотеке — их можно вернуть.');});
+ on('cm-copy-path','click',async()=>{const j=jobs.find(j=>j.id===selectedJob);await navigator.clipboard.writeText(j?.outputDir||currentOutputRoot||'');status('Путь папки скопирован.');});
+ on('cm-quality-toggle','change',e=>{checkpoint('качество','setting:quality');workspace.settings.quality=e.target.checked;applyQuality(workspace.settings);syncQuality();save();updateEstimate();
+  status(e.target.checked?'Качество: чище картинка, обработка медленнее.':'Скорость: самая быстрая обработка на этом компьютере.');});
+ on('cm-detect-gpu','click',async()=>{$('cm-detect-gpu').disabled=true;status('Проверяем видеокарту…');try{const h=await detectHardware();const readable=(h?.available||[]).map(a=>encoderNames[a]||a);$('cm-hardware').textContent=readable.length?'Доступно: '+[...new Set(readable)].join(', ')+'. CreoMaker сам выбирает самый быстрый способ.':'Видеокарта не подошла, кодирует процессор.';status('Готово: '+(encoderNames[h?.preferred]||'Процессор'));}finally{$('cm-detect-gpu').disabled=false;}});
+ on('cm-empty-list','click',async()=>{if(busy||importTask)throw Error('Дождитесь обработки или загрузки.');checkpoint('скрытие списка');workspace.hiddenSelected=[...new Set([...(workspace.hiddenSelected||[]).filter(id=>(workspace.hiddenInputs||[]).includes(id)),...workspace.selected])];workspace.hiddenInputs=media.filter(m=>m.kind==='inputs').map(m=>m.id);workspace.selected=[];current=null;previewSerial++;clearTimeout(previewTimer);$('cm-selected-name').textContent='Выберите исходник';await persist();renderFiles();updateStage();status('Список очищен. Файлы остались в локальной библиотеке — их можно вернуть.');});
  const restore=async()=>{checkpoint('возврат списка');const back=(workspace.hiddenInputs||[]).filter(id=>refs.has(id)),marks=new Set(workspace.hiddenSelected||[]),picked=back.filter(id=>marks.has(id)&&!workspace.selected.includes(id));
   workspace.selected=[...workspace.selected,...picked];workspace.hiddenInputs=[];workspace.hiddenSelected=[];dismissToasts(/^(Файл убран|Список очищен)/);await persist();renderFiles();updateStage();if(!current)showFirstClip();
   const n=back.length,head=n===1?'Файл возвращён в список':plural(n,'файл','файла','файлов')+' возвращены в список';
@@ -1136,12 +1119,43 @@
   const b=e.target.closest('[data-preview-output]');if(!b)return;const name=b.dataset.previewOutput;openPlayer({url:outputURL(selectedJob,name),name,image:/\.(png|jpg|jpeg|webp|bmp|tiff)$/i.test(name),source:b.dataset.source&&refs.has(b.dataset.source)?b.dataset.source:null});});
  /* Player: result ↔ source toggle keeps the playback position for a direct comparison. */
  let playerState=null;
- function openPlayer({url,name,image=false,audio=false,volume=1,source=null}){stopInlineAudio();stopMix();stopStagePlayback();$('cm-original').pause();playerState={url,name,image,source,showingSource:false};fitPlayerFrame();$('cm-player').classList.toggle('cm-audio',audio);$('cm-player-name').textContent=name;$('cm-player-compare').hidden=!source;$('cm-player-compare').setAttribute('aria-pressed','false');$('cm-player-compare').textContent='Показать исходник';$('cm-player-meta').textContent=source?'Результат · исходник: '+(refs.get(source)?.name||''):'';showMedia(url,image,volume);if(!$('cm-player-dialog').open)$('cm-player-dialog').showModal();}
- function showMedia(url,image,volume=1,at=0){if(image){$('cm-player').pause();$('cm-player').hidden=true;$('cm-player-image').src=url;$('cm-player-image').hidden=false;return;}$('cm-player-image').hidden=true;$('cm-player').volume=volume;$('cm-player').src=url;$('cm-player').hidden=false;if(at)$('cm-player').addEventListener('loadedmetadata',()=>{$('cm-player').currentTime=Math.min(at,$('cm-player').duration||at);},{once:true});$('cm-player').play().catch(()=>{});}
+ function openPlayer({url,name,image=false,audio=false,volume=1,source=null}){stopInlineAudio();stopMix();stopStagePlayback();$('cm-player-dialog').classList.remove('is-mix');playerState={url,name,image,source,showingSource:false};fitPlayerFrame();$('cm-player').classList.toggle('cm-audio',audio);$('cm-player-name').textContent=name;$('cm-player-compare').hidden=!source;$('cm-player-compare').setAttribute('aria-pressed','false');$('cm-player-compare').textContent='Показать исходник';$('cm-player-meta').textContent='';showMedia(url,image,volume);if(!$('cm-player-dialog').open)$('cm-player-dialog').showModal();$('cm-player-box').focus({preventScroll:true});}
+ function showMedia(url,image,volume=1,at=0){if(image){$('cm-player').pause();$('cm-player').hidden=true;$('cm-player-controls').hidden=true;$('cm-player-bigplay').hidden=true;$('cm-player-image').src=url;$('cm-player-image').hidden=false;return;}$('cm-player-image').hidden=true;$('cm-player').volume=volume;$('cm-player').src=url;$('cm-player').hidden=false;if(at)$('cm-player').addEventListener('loadedmetadata',()=>{$('cm-player').currentTime=Math.min(at,$('cm-player').duration||at);},{once:true});$('cm-player').play().catch(()=>{});}
  on('cm-player-compare','click',()=>{if(!playerState?.source)return;const s=playerState,at=$('cm-player').hidden?0:$('cm-player').currentTime,srcMedia=refs.get(s.source);s.showingSource=!s.showingSource;
   if(s.showingSource)showMedia(mediaURL(s.source),isImage(srcMedia),1,at);else showMedia(s.url,s.image,1,at);
-  $('cm-player-compare').setAttribute('aria-pressed',String(s.showingSource));$('cm-player-compare').textContent=s.showingSource?'Показать результат':'Показать исходник';$('cm-player-meta').textContent=(s.showingSource?'Исходник: '+srcMedia.name:'Результат · исходник: '+srcMedia.name);});
+  $('cm-player-compare').setAttribute('aria-pressed',String(s.showingSource));$('cm-player-compare').textContent=s.showingSource?'Показать результат':'Показать исходник';$('cm-player-meta').textContent=s.showingSource?'Исходник: '+srcMedia.name:'';});
  $('cm-player-close').onclick=()=>{$('cm-player-dialog').close();};$('cm-player-dialog').addEventListener('close',()=>{stopMix();$('cm-player').pause();$('cm-player').removeAttribute('src');$('cm-player').load();playerState=null;});
+ /* ---------- Own player controls instead of the native Chromium bar. Space/K play, ←/→ 5 s, M sound, F full screen ---------- */
+ {
+  const v=$('cm-player'),box=$('cm-player-box'),dlg=$('cm-player-dialog'),seek=$('cm-player-seek'),vol=$('cm-player-volume'),bar=$('cm-player-controls');
+  let idleTimer=0,dragging=false;
+  const fmt=t=>{t=Math.max(0,Number(t)||0);return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');};
+  const wake=()=>{box.classList.remove('is-idle');clearTimeout(idleTimer);if(!v.paused)idleTimer=setTimeout(()=>{if(!v.paused&&!bar.matches(':hover,:focus-within'))box.classList.add('is-idle');},2200);};
+  const syncPlay=()=>{const playing=!v.paused&&!v.ended;$('cm-player-play').innerHTML=icon(playing?'pause':'play');$('cm-player-play').setAttribute('aria-label',playing?'Пауза · Пробел':'Воспроизвести · Пробел');$('cm-player-bigplay').hidden=playing||v.hidden;wake();};
+  const syncTime=()=>{if(!dragging&&v.duration)seek.value=Math.round(v.currentTime/v.duration*1000);$('cm-player-time').textContent=fmt(v.currentTime);};
+  const syncVol=()=>{const muted=v.muted||v.volume===0;$('cm-player-mute').innerHTML=icon(muted?'volume-off':'volume');vol.value=Math.round((v.muted?0:v.volume)*100);};
+  const toggle=()=>{if(v.hidden)return;if(v.paused||v.ended)v.play().catch(()=>{});else v.pause();};
+  const fullscreen=()=>{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});else box.requestFullscreen?.().catch(()=>{});};
+  for(const ev of ['play','pause','ended'])v.addEventListener(ev,syncPlay);
+  v.addEventListener('timeupdate',syncTime);v.addEventListener('volumechange',syncVol);
+  v.addEventListener('loadedmetadata',()=>{$('cm-player-duration').textContent=fmt(v.duration);bar.hidden=v.hidden;syncTime();syncVol();});
+  v.addEventListener('emptied',()=>{seek.value=0;$('cm-player-time').textContent=$('cm-player-duration').textContent='0:00';});
+  v.addEventListener('click',toggle);v.addEventListener('dblclick',fullscreen);
+  $('cm-player-bigplay').addEventListener('click',toggle);$('cm-player-play').addEventListener('click',toggle);$('cm-player-fs').addEventListener('click',fullscreen);
+  seek.addEventListener('input',()=>{dragging=true;if(v.duration){v.currentTime=seek.value/1000*v.duration;$('cm-player-time').textContent=fmt(v.currentTime);}});
+  seek.addEventListener('change',()=>{dragging=false;});
+  vol.addEventListener('input',()=>{v.volume=vol.value/100;v.muted=v.volume===0;});
+  $('cm-player-mute').addEventListener('click',()=>{if(v.muted||v.volume===0){v.muted=false;if(v.volume===0)v.volume=1;}else v.muted=true;});
+  document.addEventListener('fullscreenchange',()=>{const on=document.fullscreenElement===box;$('cm-player-fs').innerHTML=icon(on?'fullscreen-exit':'fullscreen');$('cm-player-fs').setAttribute('aria-label',on?'Выйти из полноэкранного режима · F':'Во весь экран · F');});
+  box.addEventListener('pointermove',wake);box.addEventListener('pointerleave',()=>{if(!v.paused)box.classList.add('is-idle');});
+  dlg.addEventListener('keydown',e=>{const t=e.target;if(t.closest('.cm-mix-panel')||(/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)&&t.type!=='range'))return;
+   const k=e.key.toLowerCase();
+   if(k===' '||k==='k'||k==='л'){if(t.tagName==='BUTTON'&&k===' ')return;e.preventDefault();toggle();}
+   else if(k==='arrowleft'||k==='arrowright'){if(t.type==='range')return;e.preventDefault();if(v.duration){v.currentTime=Math.max(0,Math.min(v.duration,v.currentTime+(k==='arrowleft'?-5:5)));wake();}}
+   else if((k==='m'||k==='ь')&&!e.ctrlKey&&!e.metaKey){if(!dlg.classList.contains('is-mix'))v.muted=!v.muted;}
+   else if((k==='f'||k==='а')&&!e.ctrlKey&&!e.metaKey){e.preventDefault();fullscreen();}});
+  dlg.addEventListener('close',()=>{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});clearTimeout(idleTimer);box.classList.remove('is-idle');bar.hidden=true;$('cm-player-bigplay').hidden=true;});
+ }
  /* ---------- Mix preview: the source clip with background music, mixed the way the export mixes it ----------
     The engine starts every music track at the trimmed start of the clip, loops it, keeps the clip's own sound
     and applies the track volume as a plain gain (8% = 0.08). Web Audio gives the same gain, including >100%. */
@@ -1165,13 +1179,13 @@
   const src=mixSourceMedia();
   if(!src){status('Добавьте видео в разделе «Монтаж», чтобы послушать музыку вместе с ним.',true);return;}
   if(!list.length){status(workspace.settings.musicMix?'Отметьте музыку в Медиатеке: в экспорт попадут отмеченные треки.':'Фоновое аудио выключено. Включите «Наложить фоновое аудио», чтобы добавить музыку к ролику.',true);return;}
-  stopInlineAudio();stopMix();stopStagePlayback();$('cm-original').pause();
+  stopInlineAudio();stopMix();stopStagePlayback();
   const e=workspace.edits[src.id]||{},start=Math.max(0,Number(e.start)||0),end=Number(e.end)>start?Number(e.end):0;
   try{mixCtx??=new AudioContext();mixCtx.resume().catch(()=>{});}catch{status('Звуковая система недоступна для предпрослушивания.',true);return;}
   mix={source:src.id,start,end,tracks:list.map(t=>{const el=new Audio(mediaURL(t.id));el.loop=true;el.preload='auto';const node=mixCtx.createMediaElementSource(el),gain=mixCtx.createGain();gain.gain.value=mixGain(t.volume);node.connect(gain).connect(mixCtx.destination);return {...t,el,node,gain,name:refs.get(t.id)?.name||'Трек'};})};
   const clean=workspace.settings.mode==='clean',fmt=targetFormat();
   playerState={url:mediaURL(src.id),name:src.name,image:false,source:null,showingSource:false,mix:true,frame:clean?fmt.split(':').map(Number):null,fit:{crop:'cover',letterbox:'contain',stretch:'fill'}[workspace.settings.scale]||'cover'};
-  $('cm-player').classList.remove('cm-audio');$('cm-player-name').textContent=src.name+' · с музыкой';$('cm-player-compare').hidden=true;
+  $('cm-player').classList.remove('cm-audio');$('cm-player-dialog').classList.add('is-mix');$('cm-player-name').textContent=src.name+' · с музыкой';$('cm-player-compare').hidden=true;
   $('cm-player-meta').textContent='Как в экспорте: музыка начинается с начала фрагмента'+(start?' ('+start.toFixed(2).replace('.',',')+' с)':'')+' и повторяется по кругу, звук ролика сохраняется. Громкость можно подстроить на слух, она сохранится в треке.'+(workspace.settings.musicNormalize?' Нормализация музыки применяется при экспорте, здесь треки звучат как в исходнике.':'')+(Number(workspace.settings.videoVolume??100)>100?' Звук видео выше 100 % в предпрослушивании звучит как 100 %, в экспорте будет громче.':'')+(clean?' Кадр показан в формате '+fmt+' ('+scaleLabels[workspace.settings.scale]+'), размытие зон появится в экспорте.':'');
   renderMixPanel();
   showMedia(playerState.url,false,Math.min(1,(Number(workspace.settings.videoVolume??100))/100),start);
@@ -1238,9 +1252,7 @@
  on('cm-preset-delete','click',async()=>{const p=workspace.userPresets.find(x=>x.id===workspace.activePreset);if(!p)return;if(!await askConfirm('Удалить пресет «'+p.name+'»?','Текущие настройки и прошлые результаты не изменятся.','Удалить',true))return;
   workspace.userPresets=P.deletePreset(workspace.userPresets,p.id);workspace.activePreset=undefined;renderPresets();try{await persist();status('Пресет удалён.');}catch(e){status('Пресет удалён, но изменение не сохранено: '+e.message,true);}});
  /* Every hidden player falls silent: collapsing «Оригинал со звуком» pauses it, and so does leaving the view. */
- document.querySelector('.cm-original-details')?.addEventListener('toggle',e=>{if(!e.target.open)$('cm-original').pause();});
- function stopPlayback({keepLibrary=false}={}){if(!keepLibrary)stopInlineAudio();stopStagePlayback();$('cm-original').pause();if($('cm-player-dialog').open)$('cm-player-dialog').close();else stopMix();}
- on('cm-original','error',()=>status('Браузер не воспроизводит этот контейнер. Покадровый предпросмотр и обработка через FFmpeg доступны.',true));
+ function stopPlayback({keepLibrary=false}={}){if(!keepLibrary)stopInlineAudio();stopStagePlayback();if($('cm-player-dialog').open)$('cm-player-dialog').close();else stopMix();}
  window.addEventListener('beforeunload',e=>{if(settingsDirty||importTask){e.preventDefault();e.returnValue='';}});
 
  /* ---------- Metadata (explicit AI fill: only country/topic/language leave the device) ---------- */

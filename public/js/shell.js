@@ -45,10 +45,6 @@
       const btn = e.target.closest('[data-app-view], [data-goto-view]');
       if (btn) showView(btn.dataset.appView || btn.dataset.gotoView);
     });
-    $('rail-output')?.addEventListener('click', () => {
-      if (window.openOutputDir) window.openOutputDir();
-      else $('cm-open-root-btn')?.click();
-    });
     $('sb-job')?.addEventListener('click', () => showView('results'));
 
     // Legacy "go to library" hooks scroll to the library; route them to the view instead.
@@ -128,11 +124,11 @@
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    /* ---------- Player: Space plays/pauses right away ---------- */
-    const player = $('cm-player'), playerDialog = $('cm-player-dialog');
-    if (player && playerDialog) {
+    /* ---------- Player: focus sits on the picture, so Space plays/pauses right away ---------- */
+    const playerBox = $('cm-player-box'), playerDialog = $('cm-player-dialog');
+    if (playerBox && playerDialog) {
       new MutationObserver(() => {
-        if (playerDialog.open && !player.hidden) requestAnimationFrame(() => player.focus({ preventScroll: true }));
+        if (playerDialog.open) requestAnimationFrame(() => playerBox.focus({ preventScroll: true }));
       }).observe(playerDialog, { attributes: true, attributeFilter: ['open'] });
     }
 
@@ -172,8 +168,8 @@
     const syncEmpty = () => {
       if (!bin || !emptyTitle) return;
       emptyTitle.textContent = bin.classList.contains('is-empty')
-        ? 'Добавьте файл для предпросмотра'
-        : 'Выберите файл в панели «Медиа»';
+        ? 'Добавьте видео'
+        : 'Выберите видео слева';
     };
     if (bin) new MutationObserver(syncEmpty).observe(bin, { attributes: true, attributeFilter: ['class'] });
     syncEmpty();

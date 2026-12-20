@@ -48,7 +48,7 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
     // 2. UI loaded and catalog connected (wait until #cm-ffmpeg updates from initial "Локальный обработчик").
     let ready = false;
     for (let i = 0; i < 120 && !ready; i++) {
-      ready = await js("(() => { const el = document.getElementById('cm-ffmpeg'); return !!window.CreoMaker && !!el && el.textContent.trim() !== '' && el.textContent.trim() !== 'Локальный обработчик'; })()");
+      ready = await js("(() => { const el = document.getElementById('cm-ffmpeg'); return !!window.CreoMaker && !!el && el.textContent.trim() !== '' && !['Локальный обработчик', 'Запуск…'].includes(el.textContent.trim()); })()");
       if (!ready) await sleep(500);
     }
     check('UI connected to local server', ready);
@@ -66,8 +66,9 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
       }
       check('On-demand assets banner visible', bannerVisible);
     }
-    const fontOk = await js("document.fonts.ready.then(() => [...document.fonts].some(f => /inter/i.test(f.family) && f.status === 'loaded'))");
-    check('Inter font loaded', fontOk);
+    // The interface uses the system face (Segoe UI Variable / SF Pro) for a native look; Inter stays as a fallback.
+    const font = await js("getComputedStyle(document.body).fontFamily");
+    check('System UI font in use', /segoe ui|-apple-system|system-ui/i.test(font), font);
     const outBar = await js("(() => { const b = document.getElementById('cm-output-bar'), t = document.getElementById('cm-output-dir-text'); return { exists: !!b, hasText: !!(t && t.textContent.trim()) }; })()");
     check('Output directory bar initialized', outBar.exists && outBar.hasText, JSON.stringify(outBar));
 

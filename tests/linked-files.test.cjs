@@ -48,7 +48,8 @@ function client(api) {
 const waitIdle = async (request, ids) => {
   for (let i = 0; i < 100; i++) {
     const cat = await request('GET', 'catalog');
-    if (ids.every(id => cat.json.jobs.find(j => j.id === id)?.status === 'completed')) return cat.json;
+    // A split job also queues siblings: wait until nothing is running so the next start is not refused.
+    if (ids.every(id => cat.json.jobs.find(j => j.id === id)?.status === 'completed') && !cat.json.jobs.some(j => ['queued', 'running'].includes(j.status))) return cat.json;
     await new Promise(r => setTimeout(r, 20));
   }
   throw Error('jobs did not finish');
@@ -63,7 +64,7 @@ test('desktop links files in place, keeps them across restarts and saves results
     const a = path.join(srcA, 'clip-a.mp4'), b = path.join(srcB, 'clip-b.mp4');
     await fsp.writeFile(a, 'aaaa'); await fsp.writeFile(b, 'bbbb');
 
-    let api = createCreoAPI(tmp, { dataDir, engine: stubEngine(), desktop: true });
+    let api = createCreoAPI(tmp, { dataDir, libraryDir: path.join(tmp, 'library'), engine: stubEngine(), desktop: true });
     let request = client(api);
     const cat = await request('GET', 'catalog');
     assert.equal(cat.json.linkFiles, true);
@@ -109,7 +110,7 @@ test('desktop links files in place, keeps them across restarts and saves results
     const moved = path.join(srcB, 'clip-a-renamed.mp4');
     await fsp.rename(a, moved);
     api.close?.();
-    api = createCreoAPI(tmp, { dataDir, engine: stubEngine(), desktop: true });
+    api = createCreoAPI(tmp, { dataDir, libraryDir: path.join(tmp, 'library'), engine: stubEngine(), desktop: true });
     request = client(api);
     const after = await request('GET', 'catalog');
     assert.equal(after.json.outputMode, 'beside', 'mode survives a restart');

@@ -1,9 +1,9 @@
 // Same-origin localhost API. Media paths are opaque IDs. The only exception is the desktop build:
 // its own window may link a local file by absolute path (route `link`) so the file is read in place instead of copied.
-const fs=require('node:fs');const fsp=require('node:fs/promises');const path=require('node:path');const crypto=require('node:crypto');const {pipeline}=require('node:stream/promises');const {Transform}=require('node:stream');const {execFile,execFileSync,spawn}=require('node:child_process');
+const fs=require('node:fs');const fsp=require('node:fs/promises');const path=require('node:path');const os=require('node:os');const crypto=require('node:crypto');const {pipeline}=require('node:stream/promises');const {Transform}=require('node:stream');const {execFile,execFileSync,spawn}=require('node:child_process');
 const {Engine,config,editConfig,defaults,formats,videoExts,imageExts,audioExts}=require('./creo-engine.cjs');
 const Profiles=require('../shared/creo-profiles.js');
-const {bundledLibrary}=require('./creo-library.cjs');
+const {bundledLibrary,ensureUserLibrary,userGroups,userFolderFor}=require('./creo-library.cjs');
 const Updater=require('./creo-updater.cjs');
 const AssetsManager=require('./creo-assets-manager.cjs');
 const mime={'.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.flac':'audio/flac','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.bmp':'image/bmp','.tiff':'image/tiff'};
@@ -35,8 +35,10 @@ function generateJobFolder({mode='clean',inputs=[],tag='',preset='',createdAt=ne
   const stamp=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'_'+pad(d.getHours())+'-'+pad(d.getMinutes());
   return parts.join('_').slice(0,110-stamp.length-1).replace(/_+$/,'')+'_'+stamp;
 }
-function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(root,'assets'),onUpdated,desktop=process.env.CREOMAKER_DESKTOP==='1'}={}){
+function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(root,'assets'),libraryDir,onUpdated,desktop=process.env.CREOMAKER_DESKTOP==='1'}={}){
  const dir=dataDir||path.join(root,'data','creomaker'),uploads=path.join(dir,'uploads'),defaultResults=path.join(dir,'results'),previews=path.join(dir,'previews');
+ // One visible folder for the user's tails, intros and music (Documents\\CreoMaker on the desktop).
+ const userLibrary=path.resolve(libraryDir||process.env.CREO_LIBRARY_DIR||(desktop?path.join(os.homedir(),'Documents','CreoMaker'):path.join(dir,'library')));
  const configFile=path.join(dir,'config.json'),history=path.join(dir,'jobs');
  let results=defaultResults,outputMode=desktop?'beside':'folder';
  const mediaKinds=['inputs','tails','intros','music','tailMusic'];
@@ -96,7 +98,8 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
  }
  let scanning;
  function refreshLibrary(){
-  scanning??=bundledLibrary(assetRoot).then(bundled=>{
+  scanning??=Promise.all([bundledLibrary(assetRoot),bundledLibrary(userLibrary,{groups:userGroups,prefix:'folder/'})]).then(([assets,own])=>{
+   const bundled=new Map([...assets,...own]);
    for(const [id,item] of media)if(item.builtin&&!bundled.has(id))media.delete(id);
    for(const [id,item] of bundled)media.set(id,item);
   }).finally(()=>{scanning=null;});
@@ -112,6 +115,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   }catch{}
   if(process.env.CREO_OUTPUT_DIR)results=path.resolve(process.env.CREO_OUTPUT_DIR);
   await Promise.all([uploads,results,defaultResults,previews,history].map(d=>fsp.mkdir(d,{recursive:true})));
+  await ensureUserLibrary(userLibrary).catch(()=>{});
   if(await isHistoryDir(results))results=defaultResults;
   try{const saved=JSON.parse(await fsp.readFile(path.join(dir,'library.json'),'utf8'));for(const m of saved){if(!validId(m.id)||typeof m.path!=='string'||!mediaKinds.includes(m.kind))continue;if(m.linked){if(path.isAbsolute(m.path))media.set(m.id,{...m,linked:true});continue;}if(path.basename(m.path)===m.path){const full=path.join(uploads,m.path);if(fs.existsSync(full))media.set(m.id,{...m,path:full});}}}catch(e){if(e.code!=='ENOENT')throw Error('Не удалось прочитать библиотеку CreoMaker. Исходный файл сохранён.');}
   await refreshLibrary();
@@ -139,6 +143,14 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   await scanDir(results,true);
   if(path.resolve(results)!==path.resolve(defaultResults))await scanDir(defaultResults,true);
  })();
+ function openInFileManager(folder){
+  const command={win32:'explorer.exe',darwin:'/usr/bin/open'}[process.platform]||'xdg-open';
+  return new Promise((resolve,reject)=>{
+   const child=spawn(command,[folder],{windowsHide:false,detached:true,stdio:'ignore'});
+   child.once('error',()=>reject(Error('Не удалось открыть папку. Скопируйте её путь.')));
+   child.once('spawn',()=>{child.unref();resolve();});
+  });
+ }
  async function body(req){let data='';for await(const chunk of req){data+=chunk;if(data.length>2000000)throw Error('Запрос слишком большой.');}try{return JSON.parse(data||'{}')}catch{throw Error('Некорректный JSON.')}}
  function resolveMedia(id){if(!validId(id)||!media.has(id))throw Error('Файл не найден в библиотеке.');return media.get(id);}
  function authorize(req,url){const token=req.headers['x-creo-token']||url.searchParams.get('token');if(!tokens.has(token))return false;return true;}
@@ -191,7 +203,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
    }
    if(!authorize(req,url)){json(res,401,{error:'Откройте вкладку CreoMaker заново.'});return true;}
    if(route==='session'&&req.method==='DELETE'){tokens.delete(req.headers['x-creo-token']);json(res,200,{ok:true});return true;}
-   if(route==='catalog'&&req.method==='GET'){await refreshLibrary();let ver='1.1.0';try{ver=JSON.parse(await fsp.readFile(path.join(root,'package.json'),'utf8')).version||ver;}catch{}json(res,200,{media:[...media.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true})).map(publicMedia),jobs:[...jobs.values()].map(publicJob).reverse(),defaults,formats,platform:process.platform,version:ver,outputRoot:results,defaultOutputRoot:defaultResults,isCustomOutput:path.resolve(results)!==path.resolve(defaultResults),linkFiles:desktop,outputMode,available:fs.existsSync(engine.ffmpeg)&&fs.existsSync(engine.ffprobe)});return true;}
+   if(route==='catalog'&&req.method==='GET'){await refreshLibrary();let ver='1.1.0';try{ver=JSON.parse(await fsp.readFile(path.join(root,'package.json'),'utf8')).version||ver;}catch{}json(res,200,{media:[...media.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true})).map(publicMedia),jobs:[...jobs.values()].map(publicJob).reverse(),defaults,formats,platform:process.platform,version:ver,outputRoot:results,defaultOutputRoot:defaultResults,isCustomOutput:path.resolve(results)!==path.resolve(defaultResults),linkFiles:desktop,outputMode,libraryDir:userLibrary,available:fs.existsSync(engine.ffmpeg)&&fs.existsSync(engine.ffprobe)});return true;}
    if(route==='set-output-dir'&&req.method==='POST'){
     const b=await body(req);let raw=typeof b.path==='string'?b.path.trim():'';
     raw=raw.replace(/^["']+|["']+$/g,'').trim();
@@ -214,13 +226,16 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
    }
    if(route==='open-root-folder'&&req.method==='POST'){
     await fsp.mkdir(results,{recursive:true});
-    const command={win32:'explorer.exe',darwin:'/usr/bin/open'}[process.platform]||'xdg-open';
-    await new Promise((resolve,reject)=>{
-     const child=spawn(command,[results],{windowsHide:false,detached:true,stdio:'ignore'});
-     child.once('error',()=>reject(Error('Не удалось открыть папку. Скопируйте её путь.')));
-     child.once('spawn',()=>{child.unref();resolve();});
-    });
+    await openInFileManager(results);
     json(res,200,{ok:true,path:results});return true;
+   }
+   if(route==='open-library-folder'&&req.method==='POST'){
+    const b=await body(req),sub=b.kind?userFolderFor(b.kind):'';
+    if(b.kind&&!sub)throw Error('Неверная группа медиа.');
+    await ensureUserLibrary(userLibrary);
+    const folder=path.join(userLibrary,sub);
+    await openInFileManager(folder);
+    json(res,200,{ok:true,path:folder});return true;
    }
    if(route==='browse-output-dir'&&req.method==='POST'){
     let picked=null;

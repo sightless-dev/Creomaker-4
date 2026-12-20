@@ -138,6 +138,8 @@ async function startServer(codeDir, port) {
     CREO_DATA_DIR: path.join(app.getPath('userData'), 'data'),
     CREO_ASSET_DIR: assetDir
   };
+  // The user's own tails and music live in one visible folder: Documents\CreoMaker.
+  try { if (!env.CREO_LIBRARY_DIR) env.CREO_LIBRARY_DIR = path.join(app.getPath('documents'), 'CreoMaker'); } catch {}
   if (fs.existsSync(tools.ffmpeg)) env.CREO_FFMPEG_PATH = tools.ffmpeg;
   if (fs.existsSync(tools.ffprobe)) env.CREO_FFPROBE_PATH = tools.ffprobe;
 
