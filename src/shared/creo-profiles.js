@@ -24,6 +24,19 @@
   superhq:{label:'Super HQ · x264',detail:'Визуально без потерь: x264 CRF 17, veryslow, файл крупнее',encoder:'libx264',source:'HandBrake «Super HQ 720p30 Surround»',args:['-c:v','libx264','-crf','17','-preset','veryslow','-profile:v','high','-level:v','3.1','-x264-params','ref=5:bframes=5']},
   hevc:{label:'H.265 · x265',detail:'Файл примерно на треть меньше при том же качестве: x265 CRF 21, slow',encoder:'libx265',source:'HandBrake «H.265 MKV 720p30», 8 бит для совместимости',args:['-c:v','libx265','-crf','21','-preset','slow','-x265-params',x265Params+':log-level=error','-tag:v','hvc1']}
  };
+ /* ---------- TikTok: one fast re-encode per video at a fixed bitrate ----------
+    TikTok publishes no upload bitrate; editors' guides recommend 1080×1920 H.264 at about 8–15 Mbit/s with AAC sound,
+    and TikTok Ads ask for at least 2.5 Mbit/s. The frame keeps its aspect ratio: 'source' only shrinks frames
+    larger than 1080p (short side), '1080' brings the short side to exactly 1080 px. Frame rates above 60 are capped at 60. */
+ const tiktok={bitrate:12000,minBitrate:2500,maxBitrate:30000,quickBitrates:[8000,10000,12000,15000],audioBitrate:192,shortSide:1080,longSide:1920,maxFps:60,sizes:{source:'Как в исходнике, до 1080p',1080:'1080p'}};
+ /** Output frame of a TikTok encode for a source of w×h display pixels (even numbers, aspect ratio kept). */
+ function tiktokFrame(w,h,size='source'){
+  w=Number(w)||0;h=Number(h)||0;if(!(w>0&&h>0))return [0,0];
+  const short=Math.min(w,h),long=Math.max(w,h);
+  // The short side decides (1080 px); the long side is only limited for unusually tall or wide frames.
+  const fit=Math.min(tiktok.shortSide/short,tiktok.longSide*1.5/long),k=size==='1080'?fit:Math.min(1,fit);
+  const even=n=>Math.max(2,Math.floor(n/2)*2);return [even(w*k),even(h*k)];
+ }
  const tones={neutral:'Без тонирования',warm:'Тёплый янтарь',cool:'Холодная сталь',mono:'Монохром'};
  function match(s){return presets.find(p=>Object.entries(p.settings).every(([k,v])=>s[k]===v));}
 
@@ -36,35 +49,39 @@
  /** index is 0-based position among processed inputs; target is a format key ('9:16') or copy number. */
  function outputName({index,name,target,mode,image=false,tag=''}){
   const ext=mode==='unique'&&image?extOf(name):'.mp4',t=safeTag(tag);
-  return String(index+1).padStart(3,'0')+'_'+safeBase(name)+(t?'_'+t:'')+'_'+(mode==='clean'?String(target).replace(':','_'):'u'+target)+ext;
+  return String(index+1).padStart(3,'0')+'_'+safeBase(name)+(t?'_'+t:'')+'_'+(mode==='clean'?String(target).replace(':','_'):mode==='tiktok'?'tiktok':'u'+target)+ext;
  }
  const isImage=m=>!!(m&&(m.image||m.probe?.image||imageRe.test(m.name||'')));
 
  /* ---------- Batch dry plan ---------- */
  /** inputs: [{id,name,image?,duration?}] in batch order. Returns exactly what a job with these settings would create. */
  function planBatch({settings,inputs,edits={},tails=[],intros=[],music}){
-  const s=settings||{},clean=s.mode!=='unique',items=[],warnings=[],names=new Set(),duplicates=[];let index=0,seconds=0;
-  const targets=clean?(Array.isArray(s.formats)?s.formats.filter(f=>formats[f]):[]):Array.from({length:Math.max(0,Math.round(Number(s.copies)||0))},(_,i)=>i+1);
+  const s=settings||{},tt=s.mode==='tiktok',clean=!tt&&s.mode!=='unique',items=[],warnings=[],names=new Set(),duplicates=[];let index=0,seconds=0;
+  const mode=tt?'tiktok':clean?'clean':'unique';
+  const targets=tt?['tiktok']:clean?(Array.isArray(s.formats)?s.formats.filter(f=>formats[f]):[]):Array.from({length:Math.max(0,Math.round(Number(s.copies)||0))},(_,i)=>i+1);
   for(const m of inputs||[]){
    const image=isImage(m);
-   if(clean&&image){items.push({id:m.id,name:m.name,image,skipped:'Фото: «Подготовка» работает только с видео',outputs:[]});continue;}
+   if((clean||tt)&&image){items.push({id:m.id,name:m.name,image,skipped:tt?'Фото: режим TikTok работает только с видео':'Фото: «Подготовка» работает только с видео',outputs:[]});continue;}
    const e=edits[m.id],dur=Number(m.duration)||0;let length=image?0:dur;
    if(clean&&e&&Number.isFinite(e.start)&&Number.isFinite(e.end))length=Math.max(0,e.end-e.start);
    if(clean&&s.tailmix)length+=Number(s.tailSeconds)||0;
-   const outputs=targets.map(target=>{const n=outputName({index,name:m.name,target,mode:clean?'clean':'unique',image,tag:s.nameTag});if(names.has(n))duplicates.push(n);names.add(n);return n;});
+   const outputs=targets.map(target=>{const n=outputName({index,name:m.name,target,mode,image,tag:s.nameTag});if(names.has(n))duplicates.push(n);names.add(n);return n;});
    seconds+=length*outputs.length;items.push({id:m.id,name:m.name,image,outputs,length});index++;
   }
   const included=items.filter(i=>!i.skipped),skipped=items.filter(i=>i.skipped);
   if(clean&&!targets.length)warnings.push({level:'error',text:'Выберите хотя бы один формат.'});
-  if(!included.length)warnings.push({level:'error',text:skipped.length?'В пакете нет видео для «Подготовки». Переключитесь на «Варианты» или отметьте видео.':'Отметьте исходники для обработки.'});
+  if(!included.length)warnings.push({level:'error',text:skipped.length?(tt?'В пакете нет видео для TikTok. Отметьте видео.':'В пакете нет видео для «Подготовки». Переключитесь на «Варианты» или отметьте видео.'):'Отметьте исходники для обработки.'});
   if(included.length>200)warnings.push({level:'error',text:'Не более 200 исходников в одной задаче.'});
   if(clean&&s.intro&&!intros.length)warnings.push({level:'error',text:'Начальная вставка включена, но не выбрана. Выберите вставку в медиатеке или выключите её.'});
   if(clean&&s.tailmix&&!tails.length)warnings.push({level:'error',text:'Хвосты включены, но не выбраны. Выберите хвосты или выключите их.'});
-  if(s.musicMix&&Array.isArray(music)&&!music.length)warnings.push({level:'info',text:'Наложение аудио включено, но дорожки не выбраны — ролик сохранится с исходным звуком.'});
+  if(!tt&&s.musicMix&&Array.isArray(music)&&!music.length)warnings.push({level:'info',text:'Наложение аудио включено, но дорожки не выбраны — ролик сохранится с исходным звуком.'});
+  if(tt){const kbps=Number(s.tiktokBitrate)||tiktok.bitrate;if(!(kbps>=tiktok.minBitrate&&kbps<=tiktok.maxBitrate))warnings.push({level:'error',text:'Битрейт для TikTok — от 2,5 до 30 Мбит/с.'});}
   if(skipped.length)warnings.push({level:'info',text:'Пропущено изображений: '+skipped.length+' — они обрабатываются только в режиме «Варианты».'});
   if(duplicates.length)warnings.push({level:'error',text:'Совпадают имена результатов: '+duplicates.slice(0,3).join(', ')});
   const total=included.reduce((n,i)=>n+i.outputs.length,0);
-  return {items,included:included.map(i=>i.id),skipped:skipped.map(i=>i.id),total,formats:clean?targets:[],copies:clean?0:targets.length,seconds,warnings,blocking:warnings.some(w=>w.level==='error'),duplicates};
+  // TikTok files are encoded at a known bitrate, so their total size can be estimated (video + AAC sound).
+  const bytes=tt?Math.round(seconds*((Number(s.tiktokBitrate)||tiktok.bitrate)+tiktok.audioBitrate)*1000/8):0;
+  return {items,included:included.map(i=>i.id),skipped:skipped.map(i=>i.id),total,mode,formats:clean?targets:[],copies:clean||tt?0:targets.length,seconds,bytes,warnings,blocking:warnings.some(w=>w.level==='error'),duplicates};
  }
 
  /* ---------- Per-source edits: copy to other sources independently ---------- */
@@ -82,8 +99,8 @@
 
  /* ---------- Named user presets ---------- */
  // Content-specific metadata texts and the preview-only format are deliberately not part of a processing preset.
- const settingKeys=['mode','compression','acceleration','country','metadata','formats','scale','crf','preset','threads','noise','bitrateEnabled','bitrate','tailmix','intro','introSeconds','musicMix','musicNormalize','tailNoMusic','videoVolume','tailSeconds','fade','copies','uniqueNoise','hue','saturation','contrast','brightness','speed','flip','jpeg','zoom','rotate','blur','pitch','nameTag',...Object.keys(defaults)];
- const enums={mode:['clean','unique'],compression:Object.keys(compression),acceleration:['auto','cpu','amd','nvidia','intel','apple'],scale:['crop','letterbox','stretch'],preset:['ultrafast','superfast','veryfast','faster','fast','medium','slow'],tone:Object.keys(tones)};
+ const settingKeys=['mode','tiktokBitrate','tiktokSize','compression','acceleration','country','metadata','formats','scale','crf','preset','threads','noise','bitrateEnabled','bitrate','tailmix','intro','introSeconds','musicMix','musicNormalize','tailNoMusic','videoVolume','tailSeconds','fade','copies','uniqueNoise','hue','saturation','contrast','brightness','speed','flip','jpeg','zoom','rotate','blur','pitch','nameTag',...Object.keys(defaults)];
+ const enums={mode:['clean','unique','tiktok'],tiktokSize:Object.keys(tiktok.sizes),compression:Object.keys(compression),acceleration:['auto','cpu','amd','nvidia','intel','apple'],scale:['crop','letterbox','stretch'],preset:['ultrafast','superfast','veryfast','faster','fast','medium','slow'],tone:Object.keys(tones)};
  const bools=new Set(['metadata','noise','bitrateEnabled','tailmix','intro','musicMix','musicNormalize','tailNoMusic','flip','verifyResults','signalChange']),texts={country:2,nameTag:32};
  const idRe=/^[a-zA-Z0-9_-]{1,100}$/;
  function presetSettings(s){const out={};for(const k of settingKeys)if(s&&Object.hasOwn(s,k))out[k]=k==='formats'?[...s[k]]:s[k];return out;}
@@ -126,6 +143,6 @@
  /* ---------- Bounded undo history of serialisable snapshots ---------- */
  function createHistory(limit=50){const stack=[];return {push(label,state){stack.push({label,state:JSON.stringify(state)});if(stack.length>limit)stack.shift();},pop(){const e=stack.pop();return e?{label:e.label,state:JSON.parse(e.state)}:null;},peek(){return stack.at(-1)?.label||'';},clear(){stack.length=0;},get size(){return stack.length;}};}
 
- return {defaults,fields,presets,tones,compression,match,formats,safeBase,safeTag,outputName,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
+ return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
 });
 

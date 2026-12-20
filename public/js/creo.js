@@ -6,7 +6,12 @@
  const workspaceStore = window.CreoWorkspaceStore || window.VaultStorage;
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const icon=name=>window.UIIcons?.icon(name)||'';
- const initial={...P.defaults,mode:'clean',compression:'custom',acceleration:'auto',country:'',metadataTitle:'',metadataTopic:'',metadataLanguage:'',metadataTags:{},nameTag:'',formats:['9:16','1:1'],scale:'crop',previewFormat:'',crf:28,preset:'ultrafast',threads:0,noise:false,bitrateEnabled:false,bitrate:12000,tailmix:true,intro:false,introSeconds:0,musicMix:true,musicNormalize:false,tailNoMusic:false,videoVolume:100,tailSeconds:60,fade:1.5,copies:1,uniqueNoise:5,hue:2,saturation:1.02,contrast:1.03,brightness:0,speed:2,flip:true,metadata:true,jpeg:95,zoom:2,rotate:1.5,blur:1,pitch:15,_speedVersion:2};
+ const initial={...P.defaults,mode:'clean',tiktokBitrate:P.tiktok.bitrate,tiktokSize:'source',compression:'custom',acceleration:'auto',country:'',metadataTitle:'',metadataTopic:'',metadataLanguage:'',metadataTags:{},nameTag:'',formats:['9:16','1:1'],scale:'crop',previewFormat:'',crf:28,preset:'ultrafast',threads:0,noise:false,bitrateEnabled:false,bitrate:12000,tailmix:true,intro:false,introSeconds:0,musicMix:true,musicNormalize:false,tailNoMusic:false,videoVolume:100,tailSeconds:60,fade:1.5,copies:1,uniqueNoise:5,hue:2,saturation:1.02,contrast:1.03,brightness:0,speed:2,flip:true,metadata:true,jpeg:95,zoom:2,rotate:1.5,blur:1,pitch:15,_speedVersion:2};
+ /* «Подготовка» and TikTok take only videos; «Варианты» also takes photos. */
+ const videoOnly=()=>workspace.settings.mode!=='unique';
+ const modeNames={clean:'Подготовка',unique:'Варианты',tiktok:'TikTok'};
+ const mbps=kbps=>(Math.round(Number(kbps)/100)/10).toLocaleString('ru-RU')+' Мбит/с';
+ const runLabel=mode=>mode==='unique'?'Создать варианты':mode==='tiktok'?'Перекодировать для TikTok':'Создать видео';
  const formatLabels={'9:16':'Вертикаль','1:1':'Квадрат','16:9':'Широкий','4:5':'Лента','4:3':'Классика'};
  const scaleLabels={crop:'обрезка краёв',letterbox:'поля',stretch:'растяжение'};
  const statusLabels={queued:'В очереди',running:'В работе',completed:'Готово',failed:'Ошибка',cancelled:'Остановлена',interrupted:'Прервана'};
@@ -31,7 +36,7 @@
   const step=Number(t.getAttribute('step'))||1,min=t.min===''?-Infinity:Number(t.min),max=t.max===''?Infinity:Number(t.max),dec=(String(step).split('.')[1]||'').length;
   const next=Math.min(max,Math.max(min,Math.round(((Number(t.value)||0)+(e.key==='ArrowUp'?step:-step))/step)*step));t.value=next.toFixed(dec);
   t.dispatchEvent(new Event('input',{bubbles:true}));t.dispatchEvent(new Event('change',{bubbles:true}));});
- const showFirstClip=()=>{const list=visibleInputs().filter(m=>!m.missing),first=list.find(m=>workspace.selected.includes(m.id)&&!(workspace.settings.mode==='clean'&&isImage(m)))||list.find(m=>!(workspace.settings.mode==='clean'&&isImage(m)));if(first)selectFile(first.id).catch(()=>{});};
+ const showFirstClip=()=>{const list=visibleInputs().filter(m=>!m.missing),first=list.find(m=>workspace.selected.includes(m.id)&&!(videoOnly()&&isImage(m)))||list.find(m=>!(videoOnly()&&isImage(m)));if(first)selectFile(first.id).catch(()=>{});};
  let activeToast = null;
  function showToast(text, error = false) {
   const container = $('cm-toasts');
@@ -116,7 +121,7 @@
  }
  const mediaURL=id=>'/api/creo/media?id='+encodeURIComponent(id)+'&token='+token;
  const outputURL=(j,name,download=false)=>'/api/creo/output?job='+encodeURIComponent(j)+'&name='+encodeURIComponent(name)+'&token='+token+(download?'&download=1':'');
- const bytes=v=>v>1024**3?(v/1024**3).toFixed(2)+' ГБ':(v/1024**2).toFixed(1)+' МБ';
+ const bytes=v=>(v>1024**3?(v/1024**3).toFixed(2)+' ГБ':(v/1024**2).toFixed(1)+' МБ').replace('.',',');
  const time=v=>Number.isFinite(Number(v))?Number(v).toFixed(2).replace('.',',')+' с':'—';
  const roundTime=v=>{const n=typeof v==='string'?Number(v.trim().replace(',','.')):Number(v);return Number.isFinite(n)?Math.round(n*100)/100:0;};
  const wholeTime=v=>Math.round(v)+' с';
@@ -217,14 +222,22 @@
   $('cm-signal-change').checked=s.signalChange;$('cm-verify-results').checked=s.verifyResults;
   const profile=P.compression[s.compression]||P.compression.custom;
   $('cm-quality').innerHTML=select('compression','Профиль сжатия',Object.entries(P.compression).map(([v,p])=>[v,p.label]))+(profile.args?`<p class="hint">${esc(profile.detail)}. По пресету ${esc(profile.source)}. Кодирует процессор, поэтому медленнее GPU. CRF, битрейт и GPU-кодировщик в этом профиле не используются.</p>`:number('crf','Качество CRF / QP · меньше = лучше',0,51)+select('preset','Скорость CPU-кодирования',['ultrafast','superfast','veryfast','faster','fast','medium','slow'].map(v=>[v,v])))+number('threads','Потоков процессора (0 = авто)',0,32);
-  for(const id of ['cm-bitrate-row','cm-bitrate-field'])$(id).hidden=s.mode==='unique'||!!profile.args;
+  for(const id of ['cm-bitrate-row','cm-bitrate-field'])$(id).hidden=s.mode!=='clean'||!!profile.args;
   $('cm-formats').innerHTML=Object.entries(formatLabels).map(([key,label])=>{const [w,h]=P.formats[key]||[];return `<label class="cm-format" title="${key} · ${label} · ${w}×${h}"><input type="checkbox" data-format="${key}" ${s.formats.includes(key)?'checked':''}><span class="cm-ratio" data-ratio="${key}" aria-hidden="true"></span><strong>${key}</strong><small>${label}</small><em class="cm-format-dim">${w}×${h}</em></label>`;}).join('');
   $('cm-preview-format').value=s.previewFormat||'';if($('cm-scale'))$('cm-scale').value=s.scale;syncScaleUI();$('cm-noise').checked=s.noise;$('cm-bitrate-enabled').checked=s.bitrateEnabled;$('cm-bitrate').value=s.bitrate;$('cm-bitrate').disabled=!s.bitrateEnabled;$('cm-bitrate-field').classList.toggle('is-off',!s.bitrateEnabled);$('cm-tailmix').checked=s.tailmix;if($('cm-intro'))$('cm-intro').checked=!!s.intro;syncIntroDuration();$('cm-music-mix').checked=s.musicMix!==false;$('cm-music-normalize').checked=!!s.musicNormalize;if($('cm-tail-no-music'))$('cm-tail-no-music').checked=!!s.tailNoMusic;syncVideoVolume();$('cm-fade').value=s.fade;
   $('cm-unique-fields').innerHTML=[['uniqueNoise','Шум',0,15,1],['hue','Оттенок ±',0,10,.1],['saturation','Насыщенность',.95,1.1,.01],['contrast','Контраст',.95,1.1,.01],['brightness','Яркость',-.1,.1,.01],['speed','Скорость ± %',0,5,1],['jpeg','Качество JPEG',80,100,1],['zoom','Зум до %',0,5,.1],['rotate','Поворот ± °',0,5,.1],['blur','Размытие / резкость',0,5,.1],['pitch','Тон аудио ± %',0,30,1]].map(args=>number(...args)).join('');
   syncCopyPills();$('cm-flip').checked=s.flip;$('cm-metadata').checked=s.metadata;$('cm-acceleration').value=s.acceleration||'auto';$('cm-name-tag').value=s.nameTag||'';
   $('cm-country').value=s.country;$('cm-metadata-title').value=s.metadataTitle;$('cm-meta-status').textContent='';metadataFields();
-  updateTailFields();renderPresets();updateNameExample();updateAdvancedSummary();
+  syncTikTok();updateTailFields();renderPresets();updateNameExample();updateAdvancedSummary();
  }
+ /* ---------- TikTok: bitrate (stored in kbit/s, shown in Mbit/s) and frame size ---------- */
+ function syncTikTok(){const s=workspace.settings,kbps=s.tiktokBitrate||P.tiktok.bitrate,input=$('cm-tiktok-bitrate');if(!input)return;
+  if(document.activeElement!==input)input.value=kbps/1000;
+  document.querySelectorAll('[data-tiktok-bitrate]').forEach(b=>{const on=Number(b.dataset.tiktokBitrate)===kbps;b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));});
+  document.querySelectorAll('[data-tiktok-size]').forEach(b=>{const on=b.dataset.tiktokSize===(s.tiktokSize||'source');b.classList.toggle('active',on);b.setAttribute('aria-checked',String(on));});
+  const m=current&&!isImage(current)&&current.probe?.width?current:selectedMedia().find(x=>!isImage(x)&&x.probe?.width),note=$('cm-tiktok-frame');
+  if(note){if(m){const [w,h]=P.tiktokFrame(m.probe.displayWidth||m.probe.width,m.probe.displayHeight||m.probe.height,s.tiktokSize);note.textContent='«'+m.name+'»: '+(m.probe.displayWidth||m.probe.width)+'×'+(m.probe.displayHeight||m.probe.height)+' → '+w+'×'+h;}else note.textContent='';}}
+ function setTikTokBitrate(kbps){const v=Math.round(Number(kbps));if(!(v>=P.tiktok.minBitrate&&v<=P.tiktok.maxBitrate))return;if(v!==workspace.settings.tiktokBitrate){checkpoint('битрейт TikTok','tiktokBitrate');workspace.settings.tiktokBitrate=v;save();updateEstimate();updateCaptions();}syncTikTok();}
  function profileStatus(){const p=P.match(workspace.settings),description=$('cm-profile-description');
   description.textContent=p?.description||'Свои настройки: готовый пресет не выбран. Выберите пресет выше или настройте эффекты ниже.';description.hidden=workspace.settings.mode!=='unique';
   document.querySelectorAll('[data-cm-profile]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cmProfile===p?.id)));}
@@ -245,14 +258,18 @@
   if(quietTail&&musicOn)parts.push('хвосты без музыки');else if(!unique&&s.tailmix&&musicOn&&n('tailMusic'))parts.push('для хвостов: '+n('tailMusic'));
   if($('cm-layers-summary'))$('cm-layers-summary').textContent=parts.join(' · ');}
  function updateNameExample(){const s=workspace.settings,m=current&&workspace.selected.includes(current.id)?current:selectedMedia()[0]||current;const unique=s.mode==='unique';
-  $('cm-name-example').textContent=P.outputName({index:0,name:m?.name||'ролик.mp4',target:unique?1:(s.formats[0]||'9:16'),mode:s.mode,image:unique&&isImage(m),tag:s.nameTag});}
- function updateMode(){const unique=workspace.settings.mode==='unique';
-  document.querySelectorAll('[data-cm-mode]').forEach(b=>{const active=b.dataset.cmMode===workspace.settings.mode;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
-  $('cm-copy-control').hidden=!unique;$('cm-clean-settings').hidden=unique;$('cm-tailmix-row').hidden=unique;if($('cm-intro-row'))$('cm-intro-row').hidden=unique;$('cm-unique-settings').hidden=!unique;$('cm-library').hidden=false;$('cm-preview-format').closest('label').hidden=unique;
-  if($('cm-scale-box'))$('cm-scale-box').hidden=unique;
-  if($('cm-clean-extra'))$('cm-clean-extra').hidden=unique;$('cm-style-presets').hidden=!unique;profileStatus();syncCopyPills();syncScaleUI();syncTailPills();
-  const ind=$('cm-mode-indicator');if(ind)ind.textContent=unique?'Стили и копии':'Форматы и слои';
-  for(const id of ['cm-bitrate-row','cm-bitrate-field'])$(id).hidden=unique||!!P.compression[workspace.settings.compression]?.args;
+  $('cm-name-example').textContent=P.outputName({index:0,name:m?.name||'ролик.mp4',target:unique?1:s.mode==='tiktok'?'tiktok':(s.formats[0]||'9:16'),mode:s.mode,image:unique&&isImage(m),tag:s.nameTag});}
+ function updateMode(){const mode=workspace.settings.mode,unique=mode==='unique',tiktok=mode==='tiktok',clean=mode==='clean';
+  document.querySelectorAll('[data-cm-mode]').forEach(b=>{const active=b.dataset.cmMode===mode;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
+  $('cm-copy-control').hidden=!unique;$('cm-clean-settings').hidden=!clean;$('cm-tailmix-row').hidden=!clean;if($('cm-intro-row'))$('cm-intro-row').hidden=!clean;$('cm-unique-settings').hidden=!unique;$('cm-library').hidden=false;$('cm-preview-format').closest('label').hidden=!clean;
+  if($('cm-scale-box'))$('cm-scale-box').hidden=!clean;
+  // TikTok re-encodes the videos alone: no layers, sound overlays, frame edits or change checks.
+  $('cm-tiktok-settings').hidden=!tiktok;$('cm-audio-tails-box').hidden=tiktok;$('cm-play-mix').hidden=tiktok;
+  for(const tab of ['cm-verify-page','cm-quality-page']){const b=document.querySelector(`[data-adv-tab="${tab}"]`);if(b)b.hidden=tiktok;}
+  if(tiktok&&['cm-verify-page','cm-quality-page'].includes(advTab))selectAdvTab('cm-naming');
+  if($('cm-clean-extra'))$('cm-clean-extra').hidden=!clean;$('cm-style-presets').hidden=!unique;profileStatus();syncCopyPills();syncScaleUI();syncTailPills();syncTikTok();
+  const ind=$('cm-mode-indicator');if(ind)ind.textContent=unique?'Стили и копии':tiktok?'Битрейт для TikTok':'Форматы и слои';
+  for(const id of ['cm-bitrate-row','cm-bitrate-field'])$(id).hidden=!clean||!!P.compression[workspace.settings.compression]?.args;
   syncPresetSectionVisibility();
   $('creo-view').dataset.cmMode=workspace.settings.mode;renderFiles();updateStage();updateNameExample();updateEstimate();
  }
@@ -270,11 +287,12 @@
   for(const page of document.querySelectorAll('.cm-adv-page'))page.hidden=page.id!==id;}
  function openAdvanced(tab){const first=[...document.querySelectorAll('[data-adv-tab]')].find(b=>!b.hidden)?.dataset.advTab;const want=tab||advTab;
   selectAdvTab(document.querySelector(`[data-adv-tab="${want}"]:not([hidden])`)?want:first);if(!$('cm-advanced-dialog').open)$('cm-advanced-dialog').showModal();document.querySelector(`[data-adv-tab="${advTab}"]`)?.focus();}
- function updateAdvancedSummary(){const s=workspace.settings,out=$('cm-advanced-summary');if(!out)return;const parts=[];
-  if(s.nameTag)parts.push('метка '+s.nameTag);if(s.compression&&s.compression!=='custom')parts.push(P.compression[s.compression]?.label||s.compression);
+ function updateAdvancedSummary(){const s=workspace.settings,out=$('cm-advanced-summary');if(!out)return;const parts=[],tiktok=s.mode==='tiktok';
+  // TikTok uses neither the compression profile nor the change check, so neither is summarised there.
+  if(s.nameTag)parts.push('метка '+s.nameTag);if(!tiktok&&s.compression&&s.compression!=='custom')parts.push(P.compression[s.compression]?.label||s.compression);
   if(s.acceleration&&s.acceleration!=='auto')parts.push($('cm-acceleration')?.selectedOptions[0]?.textContent.split(' · ')[0]||s.acceleration);
-  if(s.country)parts.push('регион '+s.country);if(!s.verifyResults)parts.push('без проверки');
-  out.textContent=parts.length?parts.join(' · '):'Имена файлов, проверка, метаданные, кодирование';}
+  if(s.country)parts.push('регион '+s.country);if(!s.verifyResults&&!tiktok)parts.push('без проверки');
+  out.textContent=parts.length?parts.join(' · '):tiktok?'Имена файлов, метаданные, кодировщик':'Имена файлов, проверка, метаданные, кодирование';}
  on('cm-advanced-open','click',()=>openAdvanced());
  on('cm-advanced-close','click',()=>$('cm-advanced-dialog').close());on('cm-advanced-done','click',()=>$('cm-advanced-dialog').close());
  document.querySelector('.cm-adv-nav')?.addEventListener('click',e=>{const b=e.target.closest('[data-adv-tab]');if(b)selectAdvTab(b.dataset.advTab);});
@@ -285,7 +303,7 @@
  /* ---------- User presets ---------- */
  function syncPresetSectionVisibility(){const section=$('cm-preset-options');if(section)section.hidden=workspace.settings.mode!=='unique'&&!(workspace.userPresets||[]).length&&!presetFormMode;}
  function renderPresets(){const list=workspace.userPresets||[],sel=$('cm-user-preset'),chosen=list.find(p=>p.id===workspace.activePreset)?workspace.activePreset:'';
-  sel.innerHTML='<option value="">— не выбран —</option>'+list.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${p.settings.mode==='unique'?'варианты':'подготовка'}${p.library?' · слои':''}</option>`).join('');sel.value=chosen;
+  sel.innerHTML='<option value="">— не выбран —</option>'+list.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${(modeNames[p.settings.mode]||modeNames.clean).toLowerCase()}${p.library?' · слои':''}</option>`).join('');sel.value=chosen;
   const has=!!chosen;
   $('cm-preset-bar').hidden=!list.length;$('cm-preset-manage').hidden=!has;
   for(const id of ['cm-preset-apply','cm-preset-update','cm-preset-rename','cm-preset-delete'])$(id).disabled=!has||!!presetFormMode;
@@ -309,11 +327,11 @@
   settingsHTML();renderLibrary();updateMode();save();schedulePreview();status('Применён пресет «'+p.name+'»'+(r.missing?' · '+plural(r.missing,'слой отсутствует','слоя отсутствуют','слоёв отсутствуют')+' на этом компьютере':'')+'. Ctrl+Z — отменить.');}
 
  /* ---------- Sources ---------- */
- function renderFiles(){const clean=workspace.settings.mode==='clean',all=visibleInputs();
+ function renderFiles(){const clean=videoOnly(),all=visibleInputs();
   const focused=$('cm-files').contains(document.activeElement)?document.activeElement:null,focusRow=focused?.closest('[data-media-id]')?.dataset.mediaId,focusPart=focused?.matches('input')?'input':focused?.matches('[data-remove-file]')?'[data-remove-file]':'[data-select-file]';
   $('cm-files').innerHTML=all.map(m=>{const image=isImage(m),skip=clean&&image,checked=workspace.selected.includes(m.id),active=current?.id===m.id;
    const cut=m.name.length>14?m.name.length-7:m.name.length,info=mediaInfo(m),thumb=thumbs.get(m.id);if(!thumb)requestThumb(m);
-   return `<div class="cm-file${active?' active':''}${skip&&checked?' is-skipped':''}${m.missing?' is-missing':''}" role="listitem" data-media-id="${m.id}"><input type="checkbox" aria-label="В пакет: ${esc(m.name)}" ${checked?'checked':''}><button type="button" class="cm-file-select" data-select-file aria-current="${active}" title="${esc(m.name+(m.linked&&m.location?'\n'+m.location:''))}"><span class="cm-thumb${image?' is-photo':''}" data-thumb="${m.id}">${thumb?.url?`<img src="${thumb.url}" alt="">`:icon(image?'scene':'film')}</span><span class="cm-file-text"><strong class="cm-file-name"><span class="cm-name-head">${esc(m.name.slice(0,cut))}</span><span class="cm-name-tail">${esc(m.name.slice(cut))}</span></strong><small class="cm-file-meta" data-meta="${m.id}"${skip?' title="Фото обрабатываются только в «Вариантах», в «Подготовке» они пропускаются"':''}>${skip?'<span class="cm-skip-tag">пропуск</span> ':''}${esc(info)}</small></span></button>${hasEdit(m.id)&&!image?`<span class="cm-file-flag" title="Есть обрезка или зоны размытия" aria-label="Есть монтаж">${icon('crop')}</span>`:''}${m.missing?`<button type="button" class="cm-badge cm-badge-missing" data-relink-file title="${esc(missingNote(m))}">нет файла</button>`:''}<button type="button" class="icon-button cm-file-remove" data-remove-file title="Удалить файл" aria-label="Удалить ${esc(m.name)}">${icon('close')}</button></div>`;}).join('');
+   return `<div class="cm-file${active?' active':''}${skip&&checked?' is-skipped':''}${m.missing?' is-missing':''}" role="listitem" data-media-id="${m.id}"><input type="checkbox" aria-label="В пакет: ${esc(m.name)}" ${checked?'checked':''}><button type="button" class="cm-file-select" data-select-file aria-current="${active}" title="${esc(m.name+(m.linked&&m.location?'\n'+m.location:''))}"><span class="cm-thumb${image?' is-photo':''}" data-thumb="${m.id}">${thumb?.url?`<img src="${thumb.url}" alt="">`:icon(image?'scene':'film')}</span><span class="cm-file-text"><strong class="cm-file-name"><span class="cm-name-head">${esc(m.name.slice(0,cut))}</span><span class="cm-name-tail">${esc(m.name.slice(cut))}</span></strong><small class="cm-file-meta" data-meta="${m.id}"${skip?' title="Фото обрабатываются только в «Вариантах», в «'+esc(modeNames[workspace.settings.mode])+'» они пропускаются"':''}>${skip?'<span class="cm-skip-tag">пропуск</span> ':''}${esc(info)}</small></span></button>${hasEdit(m.id)&&!image?`<span class="cm-file-flag" title="Есть обрезка или зоны размытия" aria-label="Есть монтаж">${icon('crop')}</span>`:''}${m.missing?`<button type="button" class="cm-badge cm-badge-missing" data-relink-file title="${esc(missingNote(m))}">нет файла</button>`:''}<button type="button" class="icon-button cm-file-remove" data-remove-file title="Удалить файл" aria-label="Удалить ${esc(m.name)}">${icon('close')}</button></div>`;}).join('');
   const hidden=media.filter(m=>m.kind==='inputs'&&(workspace.hiddenInputs||[]).includes(m.id)).length;
   const toggleBtn=$('cm-toggle-all-files');
   if(toggleBtn){toggleBtn.hidden=!all.length;const allChecked=all.length>0&&all.every(m=>workspace.selected.includes(m.id));toggleBtn.textContent=allChecked?'Снять все':'Выбрать все';}
@@ -370,7 +388,7 @@
   if(failed.length)status('Добавлено '+added+' из '+selected.length+'. Не добавлены: '+failed.slice(0,3).join('; '),true);else status('');
   // The import ends here; the first preview renders independently and never holds the run button.
   // Open the first file of this import that the current mode can process (a photo is skipped in Подготовка).
-  const first=imported.find(m=>!(workspace.settings.mode==='clean'&&isImage(m)))||last;
+  const first=imported.find(m=>!(videoOnly()&&isImage(m)))||last;
   if(kind==='inputs'&&first)selectFile(first.id).catch(e=>status(userMessage(e),true));}
 
  /* ---------- Editor ---------- */
@@ -383,17 +401,20 @@
  }
  on('cm-preview-toggle','click',()=>setCompactPreview($('cm-editor').dataset.compactPreview!=='open'));
  const previewStatus=(message='')=>{$('cm-preview-status').textContent=message;};
- function updateStage(){const unique=workspace.settings.mode==='unique',image=current&&isImage(current),cleanImage=!unique&&image;
-  $('cm-edit-controls').hidden=unique||!!image;$('cm-scrub').hidden=!!image;
-  const qm=$('cm-quick-montage');if(qm)qm.hidden=unique||!!image;
-  $('cm-trim-range').hidden=unique;
-  const note=$('cm-mode-note');if(note){const edited=unique&&current&&!image&&hasEdit(current.id);note.hidden=!edited;if(edited)note.textContent='В «Вариантах» ролик обрабатывается целиком: обрезка и размытие из «Подготовки» здесь не применяются.';}
-  $('cm-compare').dataset.view=cleanImage?'source':workspace.view||'result';
-  $('cm-image-note').hidden=!cleanImage;if(cleanImage)$('cm-image-note').innerHTML='Фото не обрабатываются в «Подготовке» и будут пропущены. <button type="button" class="cm-text-button" data-switch-mode="unique">Перейти к «Вариантам»</button>';
-  document.querySelectorAll('[data-cm-view]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.cmView===(workspace.view||'result')));b.disabled=cleanImage;});
+ function updateStage(){const mode=workspace.settings.mode,whole=mode!=='clean',tiktok=mode==='tiktok',image=current&&isImage(current),cleanImage=videoOnly()&&image;
+  $('cm-edit-controls').hidden=whole||!!image;$('cm-scrub').hidden=!!image;
+  const qm=$('cm-quick-montage');if(qm)qm.hidden=whole||!!image;
+  $('cm-trim-range').hidden=whole;
+  const note=$('cm-mode-note');if(note){const edited=whole&&current&&!image&&hasEdit(current.id);note.hidden=!edited;if(edited)note.textContent=tiktok?'В режиме TikTok ролик перекодируется целиком: обрезка и размытие из «Подготовки» здесь не применяются.':'В «Вариантах» ролик обрабатывается целиком: обрезка и размытие из «Подготовки» здесь не применяются.';}
+  // TikTok changes no pixels apart from the frame size, so «До / после» would show the same frame twice.
+  const view=tiktok?'result':workspace.view||'result';
+  $('cm-compare').dataset.view=cleanImage?'source':view;
+  $('cm-image-note').hidden=!cleanImage;if(cleanImage)$('cm-image-note').innerHTML='Фото не обрабатываются в «'+esc(modeNames[mode])+'» и будут пропущены. <button type="button" class="cm-text-button" data-switch-mode="unique">Перейти к «Вариантам»</button>';
+  document.querySelector('.cm-view-switch').hidden=tiktok;
+  document.querySelectorAll('[data-cm-view]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.cmView===view));b.disabled=cleanImage;});
   $('cm-preview-empty').hidden=!!current;$('cm-stage').hidden=!current;
   if(!current){$('cm-selected-name').textContent='';setCompactPreview(false);previewStatus();}
-  updateTrimUI();updateCropGuide();}
+  updateTrimUI();updateCropGuide();syncTikTok();}
  function trimEndDisplay(end,duration){return end===duration&&duration>=1?Math.round(duration):roundTime(end);}
  function loadEditorValues(){const e=edit();if(!e)return;$('cm-start').value=roundTime(e.start);$('cm-end').value=trimEndDisplay(e.end,current.probe.duration);$('cm-strength').value=e.strength;$('cm-seek').value=e.time||0;$('cm-position').textContent=positionText(e.time||0);renderZones();updateTrimUI();}
  async function selectFile(id,{showEditor=false}={}){const serial=++previewSerial;frameReady=false;drag=null;closeCopyPanel();resetStageVideo();$('cm-zones').replaceChildren();$('cm-drawing').hidden=true;$('cm-frame').hidden=true;$('cm-source-frame').hidden=true;
@@ -416,7 +437,7 @@
  const targetFormat=()=>workspace.settings.previewFormat||workspace.settings.formats[0];
  async function preview(){
   if(!current||!current.probe)return;if(busy){previewStatus('Кадр обновится после обработки');return;}
-  const id=current.id,serial=++previewSerial,t=edit()?.time||0,cleanImage=workspace.settings.mode==='clean'&&isImage(current);frameReady=false;
+  const id=current.id,serial=++previewSerial,t=edit()?.time||0,cleanImage=videoOnly()&&isImage(current);frameReady=false;
   previewStatus($('cm-frame').hidden?'Загружаем кадр…':'Обновляем кадр…');
   const valid=()=>serial===previewSerial&&current?.id===id&&!!token;
   try{
@@ -424,7 +445,7 @@
     const image=await readPreview(r.id);if(!valid())return;$('cm-frame').src=image;$('cm-frame').hidden=false;if(stageVideo.paused)stageVideo.hidden=true;
     const ratio=workspace.settings.mode==='clean'?targetFormat().split(':').map(Number):[current.probe.width,current.probe.height];$('cm-frame-wrap').style.setProperty('--ar',ratio[0]+'/'+ratio[1]);$('cm-frame-wrap').classList.toggle('cm-wide',ratio[0]>ratio[1]);
     frameReady=true;renderZones();}
-   if(cleanImage||workspace.view==='split')await sourcePreview(id,t,valid);
+   if(cleanImage||workspace.view==='split'&&workspace.settings.mode!=='tiktok')await sourcePreview(id,t,valid);
    if(!valid())return;
    previewStatus();$('cm-position').textContent=positionText(t);updateCaptions();
   }catch(error){if(serial===previewSerial){previewStatus('Кадр недоступен');status(error.message,true);}throw error;}
@@ -433,7 +454,8 @@
   if(isImage(m))image=mediaURL(id);else{const key=id+':'+t.toFixed(3);image=sourceCache.get(key);if(!image){const r=await previewAPI({method:'POST',data:{id,settings:{},source:true,time:t}},valid);if(!r||!valid())return;image=await readPreview(r.id);sourceCache.set(key,image);if(sourceCache.size>30)sourceCache.delete(sourceCache.keys().next().value);}}
   if(!valid())return;$('cm-source-frame').src=image;$('cm-source-frame').hidden=false;$('cm-source-wrap').style.setProperty('--ar',m.probe.width+'/'+m.probe.height);updateCropGuide();}
  function updateCaptions(){stageFit();if(!current?.probe)return;const s=workspace.settings,f=targetFormat(),[w,h]=P.formats[f]||[];
-  $('cm-source-caption').textContent=(s.mode==='clean'&&isImage(current)?'Исходник · ':'До · ')+current.probe.width+'×'+current.probe.height;
+  $('cm-source-caption').textContent=(videoOnly()&&isImage(current)?'Исходник · ':'До · ')+current.probe.width+'×'+current.probe.height;
+  if(s.mode==='tiktok'){const [tw,th]=P.tiktokFrame(current.probe.displayWidth||current.probe.width,current.probe.displayHeight||current.probe.height,s.tiktokSize);$('cm-result-caption').textContent='TikTok · '+tw+'×'+th+' · '+mbps(s.tiktokBitrate);return;}
   $('cm-result-caption').textContent=s.mode==='unique'?'После · пример варианта':'После · '+f+' · '+w+'×'+h+' · '+scaleLabels[s.scale];}
  /** Shows on the original frame which area survives the selected format (crop) or that bars/stretch are used. */
  function updateCropGuide(){const g=$('cm-crop-guide');if(!current?.probe?.width||workspace.settings.mode!=='clean'){g.hidden=true;return;}
@@ -444,7 +466,7 @@
   Object.assign($('cm-trim-range').style,{left:e.start/d*100+'%',width:Math.max(0,(e.end-e.start)/d*100)+'%'});for(const h of $('cm-trim-range').querySelectorAll('[data-trim]')){const v=e[h.dataset.trim];h.setAttribute('aria-valuemin','0');h.setAttribute('aria-valuemax',String(Math.round(d*100)/100));h.setAttribute('aria-valuenow',String(Math.round(v*100)/100));h.setAttribute('aria-valuetext',time(v));}$('cm-playhead').style.left=Math.min(100,(e.time||0)/d*100)+'%';
   const len=e.end-e.start,s=workspace.settings,hasAudio=s.musicMix!==false&&workspace.music.length>0;
   const trimmed=s.mode==='clean'&&(e.start>0||e.end<d-.01),info=$('cm-trim-info');if(info){info.hidden=!trimmed;if(trimmed)info.textContent='Фрагмент '+time(e.start).replace(' с','')+'–'+time(e.end)+' · '+time(len);}
-  $('cm-trim-length').textContent=s.mode==='unique'?'Длительность '+wholeTime(d)+(hasAudio?' · с музыкой':''):'Фрагмент '+(e.start===0&&e.end===d&&d>=1?wholeTime(len):time(len))+(s.intro&&workspace.intros.length?' · со вставкой в начале':'')+(s.tailmix?' · с хвостами '+wholeTime(len+s.tailSeconds):hasAudio?' · с музыкой':'');}
+  $('cm-trim-length').textContent=s.mode!=='clean'?'Длительность '+wholeTime(d)+(hasAudio?' · с музыкой':''):'Фрагмент '+(e.start===0&&e.end===d&&d>=1?wholeTime(len):time(len))+(s.intro&&workspace.intros.length?' · со вставкой в начале':'')+(s.tailmix?' · с хвостами '+wholeTime(len+s.tailSeconds):hasAudio?' · с музыкой':'');}
  function setTime(t){const e=edit();if(!e)return;const d=current.probe.duration;e.time=Math.max(0,Math.min(d,roundTime(t)));$('cm-seek').value=e.time;$('cm-position').textContent=positionText(e.time);updateTrimUI();save();schedulePreview();}
  function stepFrame(dir){if(!current?.probe||current.probe.image)return;stopStagePlayback();setTime((edit().time||0)+dir/(current.probe.frameRate||30));}
  function setTrim(key,value){const e=edit(),d=current.probe.duration,rounded=roundTime(value),v=key==='end'?P.trimEnd(rounded,d):rounded;
@@ -452,7 +474,7 @@
   if(v<0||v>d)throw Error('Время должно быть от 0 до '+time(d)+'.');
   if(end-start<Math.min(d,.05)-1e-9)throw Error(key==='start'?'Начало должно быть раньше конца хотя бы на 0,05 с.':'Конец должен быть позже начала хотя бы на 0,05 с.');
   checkpoint(key==='start'?'начало фрагмента':'конец фрагмента');e[key]=v;$('cm-'+key).value=key==='end'?trimEndDisplay(v,d):v;$('cm-'+key).setCustomValidity('');updateTrimUI();save();renderFiles();updatePlanIfOpen();}
- function renderZones(){const e=edit();$('cm-zones').replaceChildren();if(!e||workspace.settings.mode==='unique'||isImage(current))return;
+ function renderZones(){const e=edit();$('cm-zones').replaceChildren();if(!e||workspace.settings.mode!=='clean'||isImage(current))return;
   for(const [i,z]of e.zones.entries()){const rect=document.createElement('div');rect.className='cm-zone';rect.dataset.zone=i;rect.tabIndex=0;rect.setAttribute('role','group');rect.setAttribute('aria-label','Зона '+(i+1)+'. Перетаскивание или стрелки; Delete — удалить');rect.style.setProperty('--zone-color','hsl('+Math.round(i*137.5%360)+' 80% 65%)');
    rect.innerHTML='<span class="cm-zone-label">'+(i+1)+'</span><button type="button" class="cm-zone-remove" aria-label="Удалить зону '+(i+1)+'">×</button>'+['nw','ne','sw','se'].map(v=>'<span class="cm-zone-handle '+v+'" data-resize="'+v+'"></span>').join('');
    Object.assign(rect.style,{left:z.x*100+'%',top:z.y*100+'%',width:z.w*100+'%',height:z.h*100+'%'});rect.querySelector('button').onclick=event=>{event.stopPropagation();if(busy)return;checkpoint('удаление зоны');e.zones.splice(i,1);save();renderZones();renderFiles();schedulePreview();};$('cm-zones').append(rect);}
@@ -700,19 +722,19 @@
  function runBlockers(p=plan()){if(!available)return 'FFmpeg не найден — обработка недоступна.';const lost=(p.included||[]).map(id=>refs.get(id)).find(m=>m?.missing);if(lost)return 'Файл «'+lost.name+'» не найден на прежнем месте. Нажмите «нет файла», чтобы указать его заново, или уберите его из списка.';if(importTask)return 'Дождитесь окончания добавления файлов.';if(p.blocking)return p.warnings.find(w=>w.level==='error').text;return '';}
  function updateEstimate(){if(!loaded&&!opening)return;const p=plan(),s=workspace.settings,n=p.included.length,queued=jobs.filter(j=>j.status==='queued').length;
   $('cm-estimate').textContent=p.total?'На выходе: '+plural(p.total,'файл','файла','файлов'):'';
-  $('cm-plan-line').textContent=n?(s.mode==='clean'?plural(n,'видео','видео','видео')+' × '+plural(p.formats.length,'формат','формата','форматов'):plural(n,'файл','файла','файлов')+' × '+plural(p.copies,'копия','копии','копий'))+(p.skipped.length?' · пропуск фото: '+p.skipped.length:''):'';
-  const sel=selectedMedia(),usable=s.mode==='clean'?sel.filter(m=>!isImage(m)):sel,skippedPhotos=sel.length-usable.length;$('cm-input-count').hidden=!sel.length;$('cm-input-count').innerHTML='<span class="cm-count-prefix">В пакете: </span>'+usable.length+'<span class="cm-count-total"> из '+visibleInputs().length+'</span>';$('cm-input-count').setAttribute('aria-label','В пакете: '+usable.length);$('cm-input-count').title=skippedPhotos?'Ещё '+plural(skippedPhotos,'фото','фото','фото')+' отмечено, в «Подготовке» фото пропускаются':'';
-  const reason=runBlockers(p);$('cm-run').hidden=busy;$('cm-queue').hidden=!busy;$('cm-run').textContent=s.mode==='unique'?'Создать варианты':'Создать видео';
-  if((s.mode==='unique'||p.formats.length)&&$('cm-status').textContent==='Нужен хотя бы один формат.')status('');
+  $('cm-plan-line').textContent=n?(s.mode==='tiktok'?plural(n,'видео','видео','видео')+' · '+mbps(s.tiktokBitrate)+(p.bytes?' · ≈ '+bytes(p.bytes):''):s.mode==='clean'?plural(n,'видео','видео','видео')+' × '+plural(p.formats.length,'формат','формата','форматов'):plural(n,'файл','файла','файлов')+' × '+plural(p.copies,'копия','копии','копий'))+(p.skipped.length?' · пропуск фото: '+p.skipped.length:''):'';
+  const sel=selectedMedia(),usable=videoOnly()?sel.filter(m=>!isImage(m)):sel,skippedPhotos=sel.length-usable.length;$('cm-input-count').hidden=!sel.length;$('cm-input-count').innerHTML='<span class="cm-count-prefix">В пакете: </span>'+usable.length+'<span class="cm-count-total"> из '+visibleInputs().length+'</span>';$('cm-input-count').setAttribute('aria-label','В пакете: '+usable.length);$('cm-input-count').title=skippedPhotos?'Ещё '+plural(skippedPhotos,'фото','фото','фото')+' отмечено, в «'+modeNames[s.mode]+'» фото пропускаются':'';
+  const reason=runBlockers(p);$('cm-run').hidden=busy;$('cm-queue').hidden=!busy;$('cm-run').textContent=runLabel(s.mode);$('cm-run').classList.toggle('cm-run-tiktok',s.mode==='tiktok');
+  if((s.mode!=='clean'||p.formats.length)&&$('cm-status').textContent==='Нужен хотя бы один формат.')status('');
   $('cm-run').disabled=$('cm-queue').disabled=!!reason;if($('cm-plan-open'))$('cm-plan-open').disabled=!sel.length;
   $('cm-run-reason').textContent=reason&&available&&!importTask&&!sel.length?'Сначала добавьте и выберите файлы.':reason||(queued?'В очереди: '+queued:'');
   $('cm-run-reason').classList.toggle('is-blocked',!!reason&&!!sel.length);
   updateNameExample();updateTailFields();presetState();updatePlanIfOpen(p);updateAdvancedSummary();}
  function renderPlan(p=plan()){const s=workspace.settings,preset=matchedPreset(),hasMusic=s.musicMix!==false&&workspace.music.length>0;
-  $('cm-plan-totals').innerHTML=`<strong>${plural(p.total,'файл','файла','файлов')}</strong> · ${s.mode==='clean'?'Подготовка: '+esc(p.formats.join(', '))+' · '+scaleLabels[s.scale]+(s.intro?' · вставка в начале'+(s.introSeconds>0?' '+introLabel(s.introSeconds):''):'')+(s.tailmix?' · хвосты '+s.tailSeconds+' с'+(hasMusic&&s.tailNoMusic?' без музыки':''):hasMusic?' · с музыкой':' · без хвостов'):'уникализация: '+plural(p.copies,'копия','копии','копий')+(hasMusic?' · с музыкой':'')}${preset?' · пресет «'+esc(preset.name)+'»':''}${p.seconds?' · видео суммарно ≈ '+Math.round(p.seconds/60*10)/10+' мин':''}`;
+  $('cm-plan-totals').innerHTML=`<strong>${plural(p.total,'файл','файла','файлов')}</strong> · ${s.mode==='tiktok'?'TikTok: '+mbps(s.tiktokBitrate)+' · '+esc(P.tiktok.sizes[s.tiktokSize]||'')+' · '+(p.bytes?'≈ '+bytes(p.bytes):''):s.mode==='clean'?'Подготовка: '+esc(p.formats.join(', '))+' · '+scaleLabels[s.scale]+(s.intro?' · вставка в начале'+(s.introSeconds>0?' '+introLabel(s.introSeconds):''):'')+(s.tailmix?' · хвосты '+s.tailSeconds+' с'+(hasMusic&&s.tailNoMusic?' без музыки':''):hasMusic?' · с музыкой':' · без хвостов'):'уникализация: '+plural(p.copies,'копия','копии','копий')+(hasMusic?' · с музыкой':'')}${preset?' · пресет «'+esc(preset.name)+'»':''}${p.seconds?' · видео суммарно ≈ '+Math.round(p.seconds/60*10)/10+' мин':''}`;
   $('cm-plan-warnings').innerHTML=p.warnings.map(w=>`<li class="is-${w.level}">${esc(w.text)}</li>`).join('');
   $('cm-plan-list').innerHTML=p.items.map(i=>`<details class="cm-plan-item${i.skipped?' is-skipped':''}" ${p.items.length<=4&&!i.skipped?'open':''}><summary><span>${esc(i.name)}</span><small>${i.skipped?esc(i.skipped):plural(i.outputs.length,'файл','файла','файлов')+(i.length&&!i.image?' · '+time(i.length):'')}</small></summary>${i.outputs.length?'<ul>'+i.outputs.map(n=>'<li><code>'+esc(n)+'</code></li>').join('')+'</ul>':''}</details>`).join('')||'<p class="hint">Отметьте исходники слева.</p>';
-  const reason=runBlockers(p);$('cm-plan-run').disabled=!!reason;$('cm-plan-run').textContent=busy?'В очередь':s.mode==='unique'?'Создать варианты':'Создать видео';}
+  const reason=runBlockers(p);$('cm-plan-run').disabled=!!reason;$('cm-plan-run').textContent=busy?'В очередь':runLabel(s.mode);}
  function updatePlanIfOpen(p){if($('cm-plan-dialog').open)renderPlan(p||plan());}
  function validateFields(){for(const input of $('creo-view').querySelectorAll('.cm-settings input[type=number],.cm-editor input[type=number],.cm-tracks input[type=number],#cm-advanced-dialog input[type=number],#creo-view input[data-decimal]')){if(input.disabled||input.closest('[hidden]:not(.cm-adv-page)'))continue;if(!input.checkValidity()){const page=input.closest('.cm-adv-page');if(page){if(!$('cm-advanced-dialog').open)$('cm-advanced-dialog').showModal();selectAdvTab(page.id);}if(compactPreview.matches&&input.closest('.cm-editor'))setCompactPreview(true);for(let d=input.closest('details');d;d=d.parentElement.closest('details'))d.open=true;input.reportValidity();input.focus();return false;}}return true;}
  function runFeedback(message='',tone=''){
@@ -721,7 +743,8 @@
  async function run(){if(!validateFields())return;stopInlineAudio();stopStagePlayback();const p=plan(),reason=runBlockers(p);if(reason){renderPlan(p);if(!$('cm-plan-dialog').open)$('cm-plan-dialog').showModal();status(reason,true);return;}
   status('');runFeedback();clearTimeout(previewTimer);await previewQueue.catch(()=>{});try{await persist();}catch(e){status('Настройки не сохранены на устройстве, но задача будет запущена: '+e.message,true);}
   const ids=new Set(p.included),edits={};for(const id of ids)if(workspace.edits[id])edits[id]=structuredClone(workspace.edits[id]);
-  const request={settings:structuredClone(workspace.settings),inputs:p.included,tails:[...workspace.tails],intros:[...workspace.intros],music:structuredClone(workspace.music),tailMusic:structuredClone(workspace.tailMusic),edits,presetName:matchedPreset()?.name||''};
+  const tiktok=workspace.settings.mode==='tiktok';
+  const request={settings:structuredClone(workspace.settings),inputs:p.included,tails:tiktok?[]:[...workspace.tails],intros:tiktok?[]:[...workspace.intros],music:tiktok?[]:structuredClone(workspace.music),tailMusic:tiktok?[]:structuredClone(workspace.tailMusic),edits:tiktok?{}:edits,presetName:matchedPreset()?.name||''};
   const queued=busy;const j=await api('jobs',{method:'POST',data:request,query:queued?'?queue=1':''});selectedJob=j.id;jobEvent(j);if($('cm-plan-dialog').open)$('cm-plan-dialog').close();
   if(j.split>1)status('Исходники лежат в разных папках, поэтому задача разделена на '+j.split+': результат каждой сохранится рядом со своими исходниками.');}
 
@@ -738,10 +761,10 @@
   $('cm-cancel').disabled=!busy;renderActive();updateEstimate();renderJobs();if(was&&!busy&&current)schedulePreview();}
  function renderActive(){const j=jobs.find(v=>v.status==='running');$('cm-launch-progress').hidden=!j;if(!j)return;$('cm-active-progress').value=Math.round(j.progress*100);$('cm-active-label').textContent=Math.round(j.progress*100)+'% · '+j.outputs.length+' из '+(j.total||'?')+' · '+j.label;}
  /* A job is named after what it processed, so a list of jobs is not a column of identical «mode · date» rows. */
- const jobWhen=j=>(j.mode==='unique'?'Варианты':'Подготовка')+' · '+new Date(j.createdAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
- const jobName=j=>{const src=j.sources||[],first=(src[0]?.name||'').replace(/\.[^.]+$/,'');return first?first+(src.length>1?' +'+(src.length-1):''):(j.mode==='unique'?'Варианты':'Подготовка');};
+ const jobWhen=j=>(modeNames[j.mode]||modeNames.clean)+' · '+new Date(j.createdAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+ const jobName=j=>{const src=j.sources||[],first=(src[0]?.name||'').replace(/\.[^.]+$/,'');return first?first+(src.length>1?' +'+(src.length-1):''):(modeNames[j.mode]||modeNames.clean);};
  const jobTitle=j=>jobName(j)+' · '+jobWhen(j);
- function jobMeta(j){const s=j.summary;if(!s)return 'Задача из прежней версии · параметры доступны через «Взять настройки».';return [s.mode==='clean'?'Форматы '+s.formats.join(', ')+' · '+(scaleLabels[s.scale]||s.scale)+(s.intro?' · вставка в начале':'')+(s.tailmix?' · хвосты':s.music?' · с музыкой':''):plural(s.copies,'копия','копии','копий')+(s.music?' · с музыкой':''),j.sources?plural(j.sources.length,'исходник','исходника','исходников'):'',s.preset?'пресет «'+s.preset+'»':'',s.nameTag?'метка '+s.nameTag:''].filter(Boolean).join(' · ');}
+ function jobMeta(j){const s=j.summary;if(!s)return 'Задача из прежней версии · параметры доступны через «Взять настройки».';return [s.mode==='tiktok'?'TikTok · '+mbps(s.bitrate)+(s.size==='1080'?' · 1080p':''):s.mode==='clean'?'Форматы '+s.formats.join(', ')+' · '+(scaleLabels[s.scale]||s.scale)+(s.intro?' · вставка в начале':'')+(s.tailmix?' · хвосты':s.music?' · с музыкой':''):plural(s.copies,'копия','копии','копий')+(s.music?' · с музыкой':''),j.sources?plural(j.sources.length,'исходник','исходника','исходников'):'',s.preset?'пресет «'+s.preset+'»':'',s.nameTag?'метка '+s.nameTag:''].filter(Boolean).join(' · ');}
  /** Groups outputs by source: new jobs carry input IDs; older jobs fall back to the NNN_ name prefix. */
  function groupOutputs(j){const groups=new Map(),sources=j.sources||[];
   for(const o of j.outputs){let key=o.input,name;if(!key){const n=Number(/^(\d{3})_/.exec(o.name)?.[1]);key=sources[n-1]?.id||'#'+(n||0);}name=sources.find(s=>s.id===key)?.name||refs.get(key)?.name||(key.startsWith('#')?'Исходник '+key.slice(1):'Исходник');
@@ -774,7 +797,7 @@
   $('cm-progress-label').textContent=chosen.status==='queued'?'Ждёт своей очереди'+(chosen.queuePosition?' · позиция '+chosen.queuePosition:''):active?Math.round(chosen.progress*100)+'% · '+chosen.label:chosen.label;
   $('cm-job-error').hidden=!chosen.error;$('cm-job-error').textContent=chosen.error?'Ошибка: '+chosen.error:'';
   $('cm-log').textContent=(chosen.logs||[]).map(l=>new Date(l.time).toLocaleTimeString('ru-RU')+'  '+l.text).join('\n')+(chosen.error?'\n'+chosen.error:'');$('cm-output-path').textContent=chosen.outputDir;
-  $('cm-results').innerHTML=groupOutputs(chosen).map(g=>`<section class="cm-result-group"><header><strong>${esc(g.name)}</strong><span class="hint">${plural(g.outputs.length,'файл','файла','файлов')}</span>${g.id&&refs.has(g.id)?`<button type="button" class="cm-text-button" data-open-source="${esc(g.id)}">Открыть в редакторе</button>`:''}</header>${g.outputs.map(o=>`<div class="cm-output"><div><strong>${esc(o.name)}</strong><small>${o.width} × ${o.height} · ${bytes(o.size)}${o.duration?' · '+time(o.duration):''}</small>${verificationHTML(o,chosen)}</div><button type="button" class="icon-button" data-preview-output="${esc(o.name)}" data-source="${esc(g.id||'')}" aria-label="Посмотреть ${esc(o.name)}">${icon('eye')}</button>${window.creoDesktop?.isDesktop?`<button type="button" class="button small quiet" data-reveal-output="${esc(o.name)}" title="Показать файл в папке">${icon('folder')}Показать в папке</button>`:`<a class="button small quiet" href="${esc(outputURL(chosen.id,o.name,true))}" download aria-label="Скачать ${esc(o.name)}">${icon('download')}Скачать</a>`}</div>`).join('')}</section>`).join('')||(terminal.has(chosen.status)?'<p class="hint">Готовых файлов нет.</p>':'');
+  $('cm-results').innerHTML=groupOutputs(chosen).map(g=>`<section class="cm-result-group"><header><strong>${esc(g.name)}</strong><span class="hint">${plural(g.outputs.length,'файл','файла','файлов')}</span>${g.id&&refs.has(g.id)?`<button type="button" class="cm-text-button" data-open-source="${esc(g.id)}">Открыть в редакторе</button>`:''}</header>${g.outputs.map(o=>`<div class="cm-output"><div><strong>${esc(o.name)}</strong><small>${o.width} × ${o.height} · ${bytes(o.size)}${o.duration?' · '+time(o.duration):''}${o.bitrate?' · '+mbps(o.bitrate):''}</small>${verificationHTML(o,chosen)}</div><button type="button" class="icon-button" data-preview-output="${esc(o.name)}" data-source="${esc(g.id||'')}" aria-label="Посмотреть ${esc(o.name)}">${icon('eye')}</button>${window.creoDesktop?.isDesktop?`<button type="button" class="button small quiet" data-reveal-output="${esc(o.name)}" title="Показать файл в папке">${icon('folder')}Показать в папке</button>`:`<a class="button small quiet" href="${esc(outputURL(chosen.id,o.name,true))}" download aria-label="Скачать ${esc(o.name)}">${icon('download')}Скачать</a>`}</div>`).join('')}</section>`).join('')||(terminal.has(chosen.status)?'<p class="hint">Готовых файлов нет.</p>':'');
   $('cm-folder').disabled=chosen.status==='queued';$('cm-export-folder').hidden=!window.showDirectoryPicker;$('cm-export-folder').disabled=!chosen.outputs.length;
   if($('cm-delete-job'))$('cm-delete-job').disabled=active;
   $('cm-reuse-job').disabled=false;$('cm-retry-job').disabled=active;$('cm-retry-job').lastChild.textContent=busy?'Повторить в очереди':'Повторить';
@@ -784,7 +807,7 @@
   const settings={...r.settings};delete settings.encoder;delete settings.tailMode;delete settings.musicMode;workspace.settings={...initial,...settings};
   const keep=(id,kind)=>{const ok=refs.get(id)?.kind===kind;if(!ok)missing.push(id);return ok;};
   workspace.selected=(r.inputs||[]).filter(id=>keep(id,'inputs'));workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(id=>!workspace.selected.includes(id));
-  workspace.tails=(r.tails||[]).filter(id=>keep(id,'tails'));workspace.intros=(r.intros||[]).filter(id=>keep(id,'intros'));for(const k of ['music','tailMusic'])workspace[k]=(r[k]||[]).filter(v=>keep(v.id,k));
+  if(settings.mode!=='tiktok'){workspace.tails=(r.tails||[]).filter(id=>keep(id,'tails'));workspace.intros=(r.intros||[]).filter(id=>keep(id,'intros'));for(const k of ['music','tailMusic'])workspace[k]=(r[k]||[]).filter(v=>keep(v.id,k));}
   for(const [id,e]of Object.entries(r.edits||{}))if(refs.has(id))workspace.edits[id]=e;
   settingsHTML();renderFiles();renderLibrary();updateMode();if(current)loadEditorValues();save();schedulePreview();
   status('Настройки задачи загружены в редактор'+(missing.length?' · отсутствуют '+plural(missing.length,'файл','файла','файлов'):'')+'. Проверьте план и запустите. Ctrl+Z — отменить.');}
@@ -942,8 +965,11 @@
   const b=e.target.closest('[data-quick-tail]');if(!b)return;
   setTailDuration(Number(b.dataset.quickTail));
  });
+ on('cm-tiktok-settings','click',e=>{const b=e.target.closest('[data-tiktok-bitrate]');if(b){setTikTokBitrate(b.dataset.tiktokBitrate);return;}
+  const size=e.target.closest('[data-tiktok-size]');if(size&&size.dataset.tiktokSize!==workspace.settings.tiktokSize){checkpoint('размер кадра TikTok');workspace.settings.tiktokSize=size.dataset.tiktokSize;save();syncTikTok();updateEstimate();updateCaptions();}});
+ on('cm-tiktok-bitrate','change',e=>{if(!e.target.checkValidity()){e.target.reportValidity();return;}setTikTokBitrate(Number(e.target.value)*1000);});
  on('cm-name-tag','change',e=>{const tag=P.safeTag(e.target.value);checkpoint('метка имени');workspace.settings.nameTag=tag;e.target.value=tag;save();updateEstimate();});
- on('cm-name-tag','input',e=>{$('cm-name-example').textContent=P.outputName({index:0,name:(selectedMedia()[0]||current)?.name||'ролик.mp4',target:workspace.settings.mode==='unique'?1:workspace.settings.formats[0],mode:workspace.settings.mode,image:workspace.settings.mode==='unique'&&isImage(selectedMedia()[0]||current),tag:e.target.value});});
+ on('cm-name-tag','input',e=>{$('cm-name-example').textContent=P.outputName({index:0,name:(selectedMedia()[0]||current)?.name||'ролик.mp4',target:workspace.settings.mode==='unique'?1:workspace.settings.mode==='tiktok'?'tiktok':workspace.settings.formats[0],mode:workspace.settings.mode,image:workspace.settings.mode==='unique'&&isImage(selectedMedia()[0]||current),tag:e.target.value});});
  on('cm-goto-library','click',()=>{const l=$('cm-library');l.open=true;l.scrollIntoView({block:'start'});l.querySelector('summary').focus({preventScroll:true});});
  on('cm-library','change',e=>{const row=e.target.closest('[data-track-id]');if(!row)return;const {trackId:id,kind}=row.dataset;
   if(e.target.type==='checkbox'){checkpoint('слои');workspace[kind]=workspace[kind].filter(v=>(typeof v==='string'?v:v.id)!==id);if(e.target.checked)workspace[kind].push(idKinds.has(kind)?id:{id,volume:Number(row.querySelector('input[type=number]')?.value??8)});renderLibrary();}

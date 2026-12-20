@@ -95,6 +95,13 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
     await shot('03-unique-dark');
     await layout('unique dark');
 
+    await js("document.querySelector('[data-cm-mode=\"tiktok\"]')?.click()");
+    await sleep(600);
+    const tiktok = await js("(() => { const box = document.getElementById('cm-tiktok-settings'); return { shown: !!box && !box.hidden, run: document.getElementById('cm-run').textContent.trim() }; })()");
+    check('TikTok mode shows its batch settings', tiktok.shown && /TikTok/.test(tiktok.run), JSON.stringify(tiktok));
+    await shot('03b-tiktok-dark');
+    await layout('tiktok dark');
+
     await js("document.querySelector('[data-cm-mode=\"clean\"]')?.click()");
     await js("(() => { const l = document.getElementById('cm-library'); if (l) { l.open = true; document.querySelectorAll('.cm-layers-grid > details').forEach(d => d.open = true); l.scrollIntoView({ block: 'start' }); } })()");
     await shot('04-library');

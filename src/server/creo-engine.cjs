@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const {accessSync,constants,statSync}=require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const os = require('node:os');
 const formats = { '9:16':[720,1280], '16:9':[1280,720], '1:1':[720,720], '4:5':[720,900], '4:3':[960,720] };
 const videoExts = ['.mp4','.mov','.avi','.mkv','.webm'];
 const imageExts = ['.jpg','.jpeg','.png','.webp','.bmp','.tiff'];
@@ -12,7 +13,7 @@ const presets = ['ultrafast','superfast','veryfast','faster','fast','medium','sl
 const M=require('../shared/media-metadata.js');
 const P=require('../shared/creo-profiles.js');
 const Verification = require('./creo-verification.cjs');
-const defaults = { ...P.defaults, mode:'clean', compression:'custom', acceleration:'auto', country:'', metadataTitle:'', metadataTopic:'', metadataLanguage:'', metadataTags:{}, nameTag:'', formats:['9:16','1:1'], scale:'crop', previewFormat:'', crf:28, preset:'ultrafast', threads:0, noise:false, bitrateEnabled:false, bitrate:12000, tailmix:true, intro:false, introSeconds:0, musicMix:true, musicNormalize:false, tailNoMusic:false, videoVolume:100, tailSeconds:60, fade:1.5, copies:1, uniqueNoise:5, hue:2, saturation:1.02, contrast:1.03, brightness:0, speed:2, flip:true, metadata:true, jpeg:95, zoom:2, rotate:1.5, blur:1, pitch:15 };
+const defaults = { ...P.defaults, mode:'clean', tiktokBitrate:P.tiktok.bitrate, tiktokSize:'source', compression:'custom', acceleration:'auto', country:'', metadataTitle:'', metadataTopic:'', metadataLanguage:'', metadataTags:{}, nameTag:'', formats:['9:16','1:1'], scale:'crop', previewFormat:'', crf:28, preset:'ultrafast', threads:0, noise:false, bitrateEnabled:false, bitrate:12000, tailmix:true, intro:false, introSeconds:0, musicMix:true, musicNormalize:false, tailNoMusic:false, videoVolume:100, tailSeconds:60, fade:1.5, copies:1, uniqueNoise:5, hue:2, saturation:1.02, contrast:1.03, brightness:0, speed:2, flip:true, metadata:true, jpeg:95, zoom:2, rotate:1.5, blur:1, pitch:15 };
 function num(v,min,max,fallback) { const n=Number(v ?? fallback); if(!Number.isFinite(n)||n<min||n>max) throw Error(`Значение должно быть от ${min} до ${max}.`); return n; }
 function config(raw={}) {
   const s={...defaults,...raw}; delete s.encoder;s.metadataTags=M.normalize(s.metadataTags);for(const [k,max]of [['metadataTopic',1000],['metadataLanguage',80]])if(typeof s[k]!=='string'||s[k].length>max)throw Error('Некорректный бриф метаданных.');
@@ -20,7 +21,9 @@ function config(raw={}) {
   if(!Object.hasOwn(P.compression,s.compression))throw Error('Неверный профиль сжатия.');
   if(s.country!==''&&!require('../shared/countries.js').codes.includes(s.country))throw Error('Неверная страна метаданных.');
   if(typeof s.nameTag!=='string'||s.nameTag.length>64)throw Error('Метка имени — до 32 символов.');s.nameTag=P.safeTag(s.nameTag);
-  if(typeof s.metadataTitle!=='string'||s.metadataTitle.length>150||/[\x00-\x1f]/.test(s.metadataTitle))throw Error('Название метаданных — до 150 символов.'); if(!['clean','unique'].includes(s.mode))throw Error('Неизвестный режим.');
+  if(typeof s.metadataTitle!=='string'||s.metadataTitle.length>150||/[\x00-\x1f]/.test(s.metadataTitle))throw Error('Название метаданных — до 150 символов.'); if(!['clean','unique','tiktok'].includes(s.mode))throw Error('Неизвестный режим.');
+  if(!Object.hasOwn(P.tiktok.sizes,s.tiktokSize))throw Error('Неверный размер кадра для TikTok.');
+  s.tiktokBitrate=Math.round(num(s.tiktokBitrate,P.tiktok.minBitrate,P.tiktok.maxBitrate,P.tiktok.bitrate));
   if(!Array.isArray(s.formats)||!s.formats.length||s.formats.some(f=>!formats[f]))throw Error('Выберите форматы кадра.'); s.formats=[...new Set(s.formats)];
   if(s.previewFormat&&!formats[s.previewFormat])throw Error('Неверный формат предпросмотра.');
   if(!['crop','letterbox','stretch'].includes(s.scale)||!presets.includes(s.preset))throw Error('Неверный режим масштабирования или кодирования.');
@@ -133,6 +136,11 @@ function variantFilter(settings, probe, seed) {
   }
   return filter;
 }
+/** Last meaningful FFmpeg line without the «[mov,mp4 @ 0x…]» prefix, for a one-line reason in the job error. */
+function shortError(error){
+  const lines=String(error?.message||error||'').replace(/^FFmpeg: /,'').split(/\r?\n/).map(l=>l.replace(/^\[[^\]]*@ 0x[\da-f]+\]\s*/i,'').trim()).filter(Boolean);
+  return (lines.at(-1)||'ошибка').slice(0,200);
+}
 function preferredStream(streams,type,score){
   return streams.filter(stream=>stream.codec_type===type).sort((a,b)=>
     Number(a.disposition?.attached_pic||0)-Number(b.disposition?.attached_pic||0)||
@@ -232,7 +240,8 @@ class Engine {
     const p=await this.probe(file,signal);if(!p.width)throw Error('Файл не содержит изображения.');
     const end=Math.max(0,(p.videoDuration||p.duration)-Math.max(.08,2/(p.frameRate||30)));
     const target=p.image?0:Math.min(Math.max(0,time),end);
-    let filters;if(s.mode==='unique'){const rendered=processingSettings(s,p);filters=this.uniqueArgs(rendered,p,variantFilter(rendered,p,seed),true);}
+    let filters;if(s.mode==='tiktok')filters=['-vf','scale=960:960:force_original_aspect_ratio=decrease'];
+    else if(s.mode==='unique'){const rendered=processingSettings(s,p);filters=this.uniqueArgs(rendered,p,variantFilter(rendered,p,seed),true);}
     else{const [w,h]=formats[s.previewFormat||s.formats[0]],e=editConfig(rawEdit,p.duration);filters=['-vf',blurZones(scale(s.scale,w,h),e,w,h)+',scale=960:960:force_original_aspect_ratio=decrease'];}
     return this.grab(file,p,target,filters,output,signal);
   }
@@ -264,8 +273,20 @@ class Engine {
     const graph=Array.from({length:count},(_,i)=>`[${i}:${stream}]trim=end_frame=1,${vf}[t${i}]`).join(';')+';'+Array.from({length:count},(_,i)=>`[t${i}]`).join('')+`hstack=inputs=${count}[strip]`;
     await this.run('ffmpeg',[...args,'-filter_complex',graph,'-map','[strip]','-an','-frames:v','1','-q:v','5',output],{signal});
   }
+  /** Runs an FFmpeg encode. With a GPU encoder it first tries GPU decoding (d3d11va / VideoToolbox) and falls back to CPU decoding. */
+  async runAccelerated(args,options,onFallback=()=>{}){
+    const codecIndex=args.indexOf('-c:v'),encoder=codecIndex<0?null:args[codecIndex+1];
+    const decode=encoder&&!encoder.startsWith('lib')&&encoder!=='copy'&&!args.includes('lavfi')&&!args.includes('concat');
+    const hwaccel=decode?(process.platform==='darwin'?'videotoolbox':process.platform==='win32'?'d3d11va':null):null;
+    if(hwaccel){
+      const accelerated=[...args],index=accelerated.indexOf('-i');accelerated.splice(index,0,'-hwaccel',hwaccel);
+      try{return await this.run('ffmpeg',accelerated,options);}catch(e){if(options.signal?.aborted)throw e;onFallback(encoder);}
+    }
+    return this.run('ffmpeg',args,options);
+  }
   async process(request,resolveMedia,outDir,{signal,reportDir,onUpdate=()=>{}}={}) {
     const s=config(request.settings),inputs=request.inputs.map(resolveMedia);if(!inputs.length||inputs.length>200)throw Error('Добавьте от 1 до 200 файлов.');
+    if(s.mode==='tiktok')return this.processTikTok(s,inputs,outDir,{signal,onUpdate});
     if(s.mode==='clean'&&inputs.some(i=>!videoExts.includes(path.extname(i.path).toLowerCase())))throw Error('«Подготовка» принимает только видео. Фото обрабатываются в «Вариантах».');
     const tails=(request.tails||[]).map(resolveMedia),music=s.musicMix?(request.music||[]).map(t=>({...resolveMedia(t.id),volume:num(t.volume,0,200,8)/100})):[],tailMusic=s.tailmix&&s.musicMix&&!s.tailNoMusic?(request.tailMusic||[]).map(t=>({...resolveMedia(t.id),volume:num(t.volume,0,200,8)/100})):[];
     if(s.mode==='clean'&&s.tailmix&&!tails.length)throw Error('Добавьте хвосты или отключите Tailmix.');
@@ -279,16 +300,7 @@ class Engine {
     const outputs=[],total=inputs.length*(s.mode==='clean'?s.formats.length:s.copies);let done=0;
     const update=(label,fraction=0)=>onUpdate({label,progress:(done+fraction)/total,done,total,outputs:[...outputs]});
     const run=async(args,label,duration,from=0,weight=1)=>{update(label,from);const options={signal,threads:s.threads,duration,progress:v=>update(label,from+v*weight)};
-      const codecIndex=args.indexOf('-c:v'),encoder=codecIndex<0?null:args[codecIndex+1];
-      const decode=encoder&&!encoder.startsWith('lib')&&encoder!=='copy'&&!args.includes('lavfi')&&!args.includes('concat');
-      if(decode){
-        const hwaccel=process.platform==='darwin'?'videotoolbox':process.platform==='win32'?'d3d11va':null;
-        if(hwaccel){
-          const accelerated=[...args],index=accelerated.indexOf('-i');accelerated.splice(index,0,'-hwaccel',hwaccel);
-          try{await this.run('ffmpeg',accelerated,options);return;}catch(e){if(signal?.aborted)throw e;update('GPU-декодирование недоступно для фрагмента · '+encoder,from);}
-        }
-      }
-      await this.run('ffmpeg',args,options);};
+      await this.runAccelerated(args,options,encoder=>update('GPU-декодирование недоступно для фрагмента · '+encoder,from));};
     const encoders=s.acceleration==='auto'&&!profileEncoder?[...hardware.available,'libx264']:[s.encoder];
     let encoderIndex=0;
     const encode=async(settings,render)=>{
@@ -377,6 +389,84 @@ class Engine {
         done++;update(entry.verification?.warnings ? 'Сохранено с замечаниями · ' + name : 'Готово · ' + name);
       }
     }}finally{await fs.rm(work,{recursive:true,force:true});}
+    return outputs;
+  }
+  /** TikTok: fixed bitrate at the encoder's fastest setting. The VBV buffer is one second long and x264 starts it
+      half full, so the average lands within about 1 % of the chosen bitrate even for 3-second clips (with FFmpeg's
+      defaults a 3 s clip came out 12 % over the target, a 30 s clip 0,5 %). */
+  tiktokCodec(encoder,kbps){
+    const rate=['-b:v',kbps+'k','-maxrate',kbps+'k','-bufsize',kbps+'k'];
+    const video=encoder==='h264_nvenc'?['-c:v',encoder,'-preset','p1','-rc','cbr',...rate]
+      :encoder==='h264_amf'?['-c:v',encoder,'-quality','speed','-rc','cbr',...rate]
+      :encoder==='h264_qsv'?['-c:v',encoder,'-preset','veryfast',...rate]
+      :encoder==='h264_videotoolbox'?['-c:v',encoder,...rate]
+      :['-c:v','libx264','-preset','ultrafast',...rate,'-x264-params','vbv-init=0.5'];
+    return [...video,'-pix_fmt','yuv420p','-c:a','aac','-b:a',P.tiktok.audioBitrate+'k'];
+  }
+  /** TikTok mode: every video is re-encoded once, without edits, layers or verification, at the chosen bitrate.
+      Several files run at the same time (FFmpeg start-up, demuxing, sound and the faststart pass are mostly
+      single-threaded), a GPU encoder is preferred, and one broken file does not stop the rest of the batch. */
+  async processTikTok(s,inputs,outDir,{signal,onUpdate=()=>{}}={}){
+    if(inputs.some(i=>!videoExts.includes(path.extname(i.path).toLowerCase())))throw Error('Режим TikTok принимает только видео.');
+    const hardware=s.acceleration==='cpu'?{available:[],preferred:'libx264'}:await this.hardware();
+    const requested=s.acceleration==='auto'||s.acceleration==='cpu'?null:({amd:'h264_amf',nvidia:'h264_nvenc',intel:'h264_qsv',apple:'h264_videotoolbox'})[s.acceleration];
+    if(requested&&!hardware.available.includes(requested))throw Error('Выбранный GPU-кодировщик недоступен. Выберите «Авто» или CPU.');
+    const encoders=s.acceleration==='cpu'?['libx264']:requested?[requested]:[...hardware.available,'libx264'];
+    let encoderIndex=0;
+    const gpu=()=>!encoders[encoderIndex].startsWith('lib'),cores=Math.max(1,os.availableParallelism?.()||os.cpus().length||1);
+    // Two GPU sessions stay within every consumer NVENC limit (a third could fail on older drivers and push the batch
+    // to the CPU). One x264 ultrafast process keeps only about 2–3 cores busy, so the CPU runs two files at a time from
+    // 4 cores and three from 8. A thread limit set by the user is shared between them.
+    const parallel=Math.min(inputs.length,gpu()?2:cores>=8?3:cores>=4?2:1),threads=s.threads?Math.max(1,Math.floor(s.threads/parallel)):0;
+    await fs.mkdir(outDir,{recursive:true});
+    const work=await fs.mkdtemp(path.join(path.dirname(outDir),'.creomaker-work-'));
+    const outputs=[],failed=[],active=new Map(),total=inputs.length;let next=0,done=0;
+    const label=()=>{const names=[...active.keys()].map(i=>inputs[i].name);return 'TikTok · '+(done+failed.length)+' из '+total+(names.length?' · '+names.join(', '):'');};
+    const update=(text=label())=>{const running=[...active.values()].reduce((a,b)=>a+b,0);onUpdate({label:text,progress:Math.min(1,(done+failed.length+running)/total),done,total,outputs:[...outputs]});};
+    const encName=e=>({h264_videotoolbox:'Apple VideoToolbox (GPU)',h264_nvenc:'NVIDIA NVENC (GPU)',h264_amf:'AMD AMF (GPU)',h264_qsv:'Intel QSV (GPU)'})[e]||'CPU (x264 ultrafast)';
+    update('TikTok · '+(s.tiktokBitrate/1000).toLocaleString('ru-RU')+' Мбит/с · '+encName(encoders[0])+' · одновременно файлов: '+parallel);
+    const encodeOne=async index=>{
+      const input=inputs[index],name=P.outputName({index,name:input.name,target:'tiktok',mode:'tiktok',tag:s.nameTag});
+      const part=path.join(work,'tiktok-'+index+'.mp4'),output=path.join(outDir,name);
+      const probe=await this.probe(input.path,signal);
+      if(!probe.width||probe.image||!Number.isInteger(probe.videoIndex))throw Error('нет видеодорожки');
+      const dw=probe.displayWidth||probe.width,dh=probe.displayHeight||probe.height,[w,h]=P.tiktokFrame(dw,dh,s.tiktokSize);
+      const vf=[];if(w!==dw||h!==dh)vf.push('scale='+w+':'+h,'setsar=1');if(probe.frameRate>P.tiktok.maxFps+.5)vf.push('fps='+P.tiktok.maxFps);
+      // A failed encode is retried on the next encoder. The batch switches over only when that retry works,
+      // so a broken source file does not move the remaining files from the GPU to the CPU.
+      for(let attempt=encoderIndex;;attempt++){
+        const encoder=encoders[attempt];
+        const args=['-y','-i',input.path,'-map','0:'+probe.videoIndex,...(probe.audio?['-map','0:'+probe.audioIndex]:[]),...(vf.length?['-vf',vf.join(',')]:[]),
+          ...this.tiktokCodec(encoder,s.tiktokBitrate),...this.metadata(s),'-movflags','+faststart+use_metadata_tags',part];
+        try{
+          await this.runAccelerated(args,{signal,threads,duration:probe.duration,progress:v=>{active.set(index,v);update();}});
+          if(attempt>encoderIndex){encoderIndex=attempt;update('Кодировщик '+encName(encoders[attempt-1])+' недоступен · дальше '+encName(encoder));}
+          break;
+        }catch(error){
+          if(signal?.aborted||attempt===encoders.length-1)throw error;
+          update('Повтор «'+input.name+'» · '+encName(encoders[attempt+1]));
+        }
+      }
+      await fs.rename(part,output);
+      const finalProbe=await this.probe(output,signal),size=(await fs.stat(output)).size;
+      return {name,input:input.id,target:'tiktok',size,duration:finalProbe.duration,width:finalProbe.width,height:finalProbe.height,bitrate:finalProbe.duration>0?Math.round(size*8/finalProbe.duration/1000):null};
+    };
+    const worker=async()=>{
+      while(next<inputs.length){
+        if(signal?.aborted)throw Error('Обработка остановлена.');
+        const index=next++;active.set(index,0);update();
+        try{outputs.push(await encodeOne(index));outputs.sort((a,b)=>a.name.localeCompare(b.name));done++;}
+        catch(error){if(signal?.aborted)throw error;failed.push({name:inputs[index].name,error:shortError(error)});}
+        finally{active.delete(index);}
+        update();
+      }
+    };
+    try{
+      const results=await Promise.allSettled(Array.from({length:parallel},worker));
+      const rejected=results.find(r=>r.status==='rejected');if(rejected)throw rejected.reason;
+    }finally{await fs.rm(work,{recursive:true,force:true});}
+    if(failed.length)throw Error('Не удалось перекодировать '+failed.length+' из '+total+': '+failed.slice(0,3).map(f=>'«'+f.name+'» ('+f.error+')').join('; ')+(failed.length>3?' и ещё '+(failed.length-3):'')+'. Остальные файлы сохранены.');
+    update('Готово · '+done+' из '+total);
     return outputs;
   }
   /** Intro clips play before the main video with their own sound (or silence). They are normalised to the
