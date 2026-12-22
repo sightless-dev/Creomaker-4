@@ -145,6 +145,9 @@
 
 /* Popovers of the transport open upwards. */
 .cm-popover { position: relative; }
+/* On the right they start from the edge of the panel, so the picture stays in sight. */
+.ed-side.is-right { position: relative; }
+.ed-side.is-right > .cm-popover { position: static; }
 .cm-popover > summary.chip-button { padding: 0 9px; }
 .cm-popover[open] > summary.chip-button { background: var(--fill-active); color: var(--text); }
 .cm-popover-body {

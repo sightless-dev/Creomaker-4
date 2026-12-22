@@ -14,7 +14,7 @@ const args = process.argv[2] ? [] : [desktopDir];
 console.log('Starting selftest:', exe, args.join(' '));
 const child = spawn(exe, args, {
   cwd: desktopDir,
-  env: { ...process.env, CREOMAKER_SELFTEST: outDir, CREOMAKER_SELFTEST_SHOW: '0' },
+  env: { ...process.env, CREOMAKER_SELFTEST: outDir, CREOMAKER_SELFTEST_SHOW: process.env.CI ? '1' : '0' },
   stdio: 'ignore'
 });
 

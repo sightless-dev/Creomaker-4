@@ -34,8 +34,8 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
   try {
     win.setSize(1440, 900);
     win.center();
-    // A covered window draws about one frame a second, and build machines keep a console in front of it.
-    win.setAlwaysOnTop(true);
+    // Only a window that is really on the screen draws at full speed (run-selftest.cjs shows it on build machines).
+    if (win.isVisible()) win.setAlwaysOnTop(true);
     report.gpu = app.getGPUFeatureStatus();
 
     // 1. Native tools inside the bundle.
@@ -208,7 +208,7 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
       check('Cut, undo and redo', cut === 2 && undone === 1 && await js(pieces) === 2, JSON.stringify({ cut, undone }));
 
       await js("window.__selftestAudio = []; { const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { if (this.tagName === 'AUDIO') window.__selftestAudio.push(this); return play.call(this); }; } document.querySelector('.tl-ruler').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); window.CreoShell.playMix()");
-      // Build machines are slow at times: every state gets some seconds to come true, and the frame count tells why it did not.
+      // Build machines are slow at times: every state gets some seconds to come true.
       await js("window.__selftestFrames = 0; { const count = () => { window.__selftestFrames++; requestAnimationFrame(count); }; count(); }");
       const playing = Date.now(), first = (await js(picture)).sum;
       let mixState;
@@ -216,13 +216,18 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
         await sleep(400);
         mixState = await js(`(() => {
           const a = window.__selftestAudio.find(x => !x.paused);
-          return { mixer: document.getElementById('ed-mixer').open, rows: document.querySelectorAll('.cm-mix-row').length, at: ${position}, music: a ? +a.currentTime.toFixed(2) : null, moved: ${picture}.sum !== ${first}, frames: window.__selftestFrames, visible: document.visibilityState };
+          return { mixer: document.getElementById('ed-mixer').open, rows: document.querySelectorAll('.cm-mix-row').length, at: ${position}, music: a ? +a.currentTime.toFixed(2) : null, moved: ${picture}.sum !== ${first} };
         })()`);
         mixState.seconds = (Date.now() - playing) / 1000;
       } while (mixState.seconds < 12 && !(mixState.at > 1 && mixState.moved && mixState.music !== null && Math.abs(mixState.music - mixState.at) < 0.3));
       check('Listen with video · the mixer opens next to the timeline', mixState.mixer && mixState.rows >= 2, JSON.stringify(mixState));
       check('Listen with video · the clip plays', mixState.at > 1 && mixState.moved, JSON.stringify(mixState));
       check('Listen with video · music plays in sync', mixState.music !== null && Math.abs(mixState.music - mixState.at) < 0.3, JSON.stringify(mixState));
+      if (win.isVisible()) {
+        const from = await js('window.__selftestFrames'), start = Date.now(); await sleep(1500);
+        const rate = Math.round((await js('window.__selftestFrames') - from) / (Date.now() - start) * 1000);
+        check('Playback with the mixer open is smooth', rate >= 15, rate + ' frames/s');
+      }
       await shot('09-listen-with-video');
       await js("window.CreoShell.showView('library')");
       const stopped = await js("window.__selftestAudio.length > 0 && window.__selftestAudio.every(a => a.paused)");

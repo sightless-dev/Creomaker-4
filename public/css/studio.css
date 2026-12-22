@@ -224,11 +224,11 @@
 .cm-output.is-owed img { opacity: 0.32; filter: saturate(0.4); }
 .cm-output.is-now small { color: var(--accent); }
 /* A file that is not made yet already has the shape of its format. */
-.is-owed:not([data-target=""]) img { height: 100%; object-fit: cover; aspect-ratio: 9 / 16; }
-.is-owed[data-target="4:5"] img { aspect-ratio: 4 / 5; }
-.is-owed[data-target="1:1"] img { aspect-ratio: 1; }
-.is-owed:is([data-target="16:9"], [data-target="4:3"]) img { width: 100%; height: auto; aspect-ratio: 16 / 9; }
-.is-owed[data-target="4:3"] img { aspect-ratio: 4 / 3; }
+.cm-output:is(.is-owed, .is-draft):not([data-target=""]) img { height: 100%; object-fit: cover; aspect-ratio: 9 / 16; }
+.cm-output:is(.is-owed, .is-draft)[data-target="4:5"] img { aspect-ratio: 4 / 5; }
+.cm-output:is(.is-owed, .is-draft)[data-target="1:1"] img { aspect-ratio: 1; }
+.cm-output:is(.is-owed, .is-draft):is([data-target="16:9"], [data-target="4:3"]) img { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.cm-output:is(.is-owed, .is-draft)[data-target="4:3"] img { aspect-ratio: 4 / 3; }
 .cm-output.is-now img { opacity: 0.6; }
 .cm-output.is-now .cm-output-thumb::after { content: ""; position: absolute; width: 30px; height: 30px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, 0.28); border-top-color: #fff; animation: spin 1s linear infinite; }
 .cm-output-thumb > .ui-icon { width: 22px; height: 22px; }
