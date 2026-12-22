@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('creoDesktop', {
   isDesktop: true,
+  // Raised together with SHELL_LEVEL in public/js/creo.js when the page starts to need a newer window.
+  level: 2,
   platform: process.platform,
   // Real path of a dropped or picked file, so the app reads it in place instead of copying it.
   getPathForFile: file => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },

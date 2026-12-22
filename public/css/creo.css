@@ -140,7 +140,8 @@
 .cm-file-remove { position: absolute; right: 6px; width: 26px; height: 26px; opacity: 0; }
 .cm-file-remove .ui-icon { width: 14px; height: 14px; }
 .cm-file:hover .cm-file-remove, .cm-file-remove:focus-visible { opacity: 1; }
-.cm-file:hover .cm-file-text, .cm-file:has(.cm-file-remove:focus-visible) .cm-file-text { padding-right: 28px; }
+/* The name keeps its place under the mouse, only its end fades below the button. */
+.cm-file:hover .cm-file-text, .cm-file:has(.cm-file-remove:focus-visible) .cm-file-text { mask-image: linear-gradient(to left, transparent 24px, #000 44px); }
 .cm-source-actions { display: flex; align-items: center; gap: 2px; padding: 6px 8px 8px; border-top: 1px solid var(--hairline); flex: none; }
 
 /* ================= Inspector ================= */

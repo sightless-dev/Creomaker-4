@@ -27,7 +27,14 @@ const MEDIA = /\.(mp4|mov|m4v|mkv|webm|avi|mts|m2ts|ts|mpe?g|wmv|flv|3gp|jpe?g|p
 app.setName('CreoMaker');
 app.setAppUserModelId('com.creomaker.studio'); // Windows shows notifications only for a known app id
 if (SELFTEST_DIR) {
-  app.setPath('userData', path.join(require('node:os').tmpdir(), 'creomaker-selftest-' + process.pid));
+  const tmp = require('node:os').tmpdir();
+  // Data of earlier self tests: the program cannot remove its own folder while it is running.
+  try {
+    for (const name of fs.readdirSync(tmp).filter(n => /^creomaker-selftest-\d+$/.test(n))) {
+      if (Date.now() - fs.statSync(path.join(tmp, name)).mtimeMs > 3600e3) fs.rmSync(path.join(tmp, name), { recursive: true, force: true });
+    }
+  } catch {}
+  app.setPath('userData', path.join(tmp, 'creomaker-selftest-' + process.pid));
 } else {
   app.setPath('userData', path.join(app.getPath('appData'), 'CreoMaker Desktop'));
 }
@@ -38,6 +45,8 @@ let origin = '';
 let quitting = false;
 let working = false;       // an export is running
 let mayLeave = false;      // the user agreed to stop it
+let closing = false;       // the window was asked to close
+let lastSave = false;      // and the page got its time to save the last change
 let openedFiles = [];      // files dropped on the app icon before the window was ready
 let uiReady = false;
 let splashDone = Promise.resolve();
@@ -54,6 +63,18 @@ function log(...parts) {
 const resourcesRoot = () => (app.isPackaged ? process.resourcesPath : path.join(__dirname, 'bundle'));
 const readJSON = async file => { try { return JSON.parse(await fsp.readFile(file, 'utf8')); } catch { return null; } };
 
+/** True when every bundled file is in the folder with the same size. */
+async function sameFiles(from, to) {
+  const check = async rel => {
+    const [a, b] = await Promise.all([from, to].map(root => fsp.stat(path.join(root, rel)).catch(() => null)));
+    if (!a) return true;
+    if (!b || a.isDirectory() !== b.isDirectory()) return false;
+    if (!a.isDirectory()) return a.size === b.size;
+    return (await Promise.all((await fsp.readdir(path.join(from, rel))).map(name => check(path.join(rel, name))))).every(Boolean);
+  };
+  return (await Promise.all(CODE_ENTRIES.filter(name => !name.startsWith('.')).map(check))).every(Boolean);
+}
+
 /** Copies the bundled code into the profile on first launch or after installing a newer build. */
 async function ensureCode() {
   const bundled = path.join(resourcesRoot(), 'app-code');
@@ -61,12 +82,15 @@ async function ensureCode() {
   const bundleInfo = (await readJSON(path.join(bundled, '.desktop-bundle.json'))) || { buildId: 'dev' };
   const installedInfo = await readJSON(path.join(target, '.desktop-bundle.json'));
   const hasCode = fs.existsSync(path.join(target, 'server.cjs'));
+  const meta = await readJSON(path.join(target, '.update-meta.json'));
 
-  if (hasCode && installedInfo?.buildId === bundleInfo.buildId) return target;
-
-  if (hasCode && installedInfo) {
+  if (hasCode && installedInfo?.buildId === bundleInfo.buildId) {
+    const updated = meta?.commitSha && meta.commitSha !== bundleInfo.commitSha;
+    if (updated || await sameFiles(bundled, target)) return target;
+    // An update cut off halfway or a file removed by an antivirus: the program repairs itself at the next start.
+    log('Installed code is damaged, restoring it.');
+  } else if (hasCode && installedInfo) {
     // The installed code may already be newer (updated from GitHub after this build was made).
-    const meta = await readJSON(path.join(target, '.update-meta.json'));
     const updatedAt = Date.parse(meta?.updatedAt || '');
     const bundleTime = Date.parse(bundleInfo.commitTime || '');
     // updatedAt is when the in-app updater ran, not when that code was written, so a time comparison alone
@@ -458,7 +482,8 @@ function createWindow() {
   }
   mainWindow.on('close', event => {
     saveWindowState();
-    if (working && !mayLeave && !quitting && !SELFTEST_DIR) { event.preventDefault(); askToLeave(); }
+    if (working && !mayLeave && !quitting && !SELFTEST_DIR) { event.preventDefault(); askToLeave(); return; }
+    closing = true;
   });
   mainWindow.once('ready-to-show', () => { if (!SELFTEST_DIR || process.env.CREOMAKER_SELFTEST_SHOW !== '0') mainWindow.show(); });
   mainWindow.on('closed', () => { mainWindow = null; });
@@ -473,6 +498,15 @@ function createWindow() {
     // Never navigate away from the app (e.g. a file dropped outside the media bin): the page handles drops itself.
     event.preventDefault();
     if (/^https?:/i.test(url)) shell.openExternal(url);
+  });
+  // The page holds the window while the last change is not saved yet. It saves now and the window closes:
+  // without this a click on the close button right after an edit did nothing at all.
+  wc.on('will-prevent-unload', event => {
+    if (!closing) return; // a reload
+    if (lastSave) { event.preventDefault(); return; }
+    lastSave = true;
+    const saved = wc.executeJavaScript('window.CreoMaker?.saveNow?.()').catch(() => {});
+    Promise.race([saved, new Promise(r => setTimeout(r, 1500))]).then(() => (quitting ? app.quit() : mainWindow?.close()));
   });
   wc.on('context-menu', (_e, params) => editContextMenu(params));
   wc.on('did-finish-load', () => { try { wc.setVisualZoomLevelLimits(1, 1); } catch {} });

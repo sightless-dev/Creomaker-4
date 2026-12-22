@@ -136,8 +136,8 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
       else if(j.outputDir==='results/'+j.id)j.outputDir=path.resolve(defaultResults,j.id);
       else if(typeof j.outputDir!=='string'||!path.isAbsolute(j.outputDir)||path.basename(j.outputDir)!==j.id)continue;
       if(['running','queued'].includes(j.status)){
-       j.status='interrupted';j.label='Сервер был остановлен. Готовые файлы сохранены.';
-       for(const output of j.outputs||[])if(output.verification?.status==='pending')output.verification={status:'unavailable',warnings:1,error:'Проверка прервана остановкой сервера.'};
+       j.status='interrupted';j.label='CreoMaker закрылся во время экспорта. Готовые файлы сохранены.';
+       for(const output of j.outputs||[])if(output.verification?.status==='pending')output.verification={status:'unavailable',warnings:1,error:'Проверка прервана: CreoMaker закрылся.'};
       }
       jobs.set(j.id,j);
      }catch{}
@@ -171,7 +171,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
    const ctrl=new AbortController();active={id:job.id,ctrl};job.status='running';job.label='Запуск';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
    engine.process(request,resolveMedia,folder,{signal:ctrl.signal,reportDir:stateDir(job),resolveOverlay:id=>overlays.resolve(id),onUpdate:u=>{job.progress=Math.max(job.progress,u.progress);if(u.total)job.total=u.total;job.active=u.active;const completedFile=u.outputs.length>job.outputs.length;const checkChanged=u.outputs.some(output=>verifiedStates.get(output.name)!==output.verification?.status);for(const output of u.outputs)verifiedStates.set(output.name,output.verification?.status);job.outputs=u.outputs;if(completedFile||checkChanged)persistJob(structuredClone(job)).catch(e=>{job.error='Не удалось записать историю: '+e.message;ctrl.abort();});job.label=u.label;if(lastLog!==u.label){job.logs.push({time:new Date().toISOString(),text:u.label});job.logs=job.logs.slice(-250);lastLog=u.label;}if(Date.now()-last>300){last=Date.now();broadcast(job);}}})
    .then(outputs=>{job.outputs=outputs;job.status='completed';job.progress=1;const warnings=outputs.filter(output=>['warning','unavailable'].includes(output.verification?.status)).length;job.label=warnings?'Файлы сохранены. Проверка с замечаниями · '+warnings:'Готово. Все файлы сохранены локально.';})
-   .catch(e=>{job.status=ctrl.signal.aborted&&!job.error?'cancelled':'failed';job.error=job.error||e.message;job.label=job.status==='cancelled'?'Остановлено. Завершённые файлы сохранены.':'Обработка завершилась с ошибкой. Готовые файлы сохранены.';job.logs.push({time:new Date().toISOString(),text:job.label});})
+   .catch(e=>{job.status=ctrl.signal.aborted&&!job.error?'cancelled':'failed';job.error=job.error||e.message;job.label=job.status==='cancelled'?(job.outputs.length?'Остановлено. Готовые файлы сохранены.':'Остановлено.'):'Обработка завершилась с ошибкой. Готовые файлы сохранены.';job.logs.push({time:new Date().toISOString(),text:job.label});})
    .finally(async()=>{active=null;await persistJob(job).catch(()=>{});broadcast(job);drain();});
  }
  function drain(){if(active||starting||!queue.length)return;const next=queue.shift();startJob(next.job,next.request,next.folder);persistJob(next.job).catch(()=>{});for(const q of queue)broadcast(q.job);}

@@ -735,7 +735,8 @@
   $('cm-progress').hidden=!active;$('cm-progress').value=chosen.progress*100;
   // A finished job needs no «Готово» line: the status already says it. Warnings and errors stay.
   $('cm-progress-label').textContent=chosen.status==='queued'?'Ждёт своей очереди'+(chosen.queuePosition?' · позиция '+chosen.queuePosition:''):active?progressLine(chosen)+' · '+chosen.label:chosen.status==='completed'&&!/замечани/i.test(chosen.label||'')?'':chosen.label;
-  $('cm-job-error').hidden=!chosen.error;$('cm-job-error').textContent=chosen.error?'Ошибка: '+chosen.error:'';
+  // Stopping on purpose is not an error, the line above already says what happened.
+  {const error=chosen.status==='cancelled'?'':chosen.error;$('cm-job-error').hidden=!error;$('cm-job-error').textContent=error?'Ошибка: '+error:'';}
   $('cm-log').textContent=(chosen.logs||[]).map(l=>new Date(l.time).toLocaleTimeString('ru-RU')+'  '+l.text).join('\n')+(chosen.error?'\n'+chosen.error:'');$('cm-output-path').textContent=chosen.outputDir;
   renderResults(chosen);const desktop=!!window.creoDesktop?.isDesktop;
   $('cm-folder').disabled=chosen.status==='queued';$('cm-export-folder').hidden=desktop||!window.showDirectoryPicker;$('cm-export-folder').disabled=!chosen.outputs.length;
@@ -749,8 +750,9 @@
   workspace.selected=(r.inputs||[]).filter(id=>keep(id,'inputs'));workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(id=>!workspace.selected.includes(id));
   if(settings.mode!=='tiktok'){workspace.tails=(r.tails||[]).filter(id=>keep(id,'tails'));workspace.intros=(r.intros||[]).filter(id=>keep(id,'intros'));for(const k of ['music','tailMusic'])workspace[k]=(r[k]||[]).filter(v=>keep(v.id,k));}
   for(const [id,e]of Object.entries(r.edits||{}))if(refs.has(id)){delete e.overlays;workspace.edits[id]=e;}
-  settingsHTML();renderFiles();renderLibrary();updateMode();save();
-  status('Настройки задачи загружены в редактор'+(missing.length?' · отсутствуют '+plural(missing.length,'файл','файла','файлов'):'')+'. Проверьте план и запустите. Ctrl+Z — отменить.');}
+  settingsHTML();renderFiles();renderLibrary();updateMode();save();window.CreoShell?.showView('edit');
+  if(workspace.selected.length&&!workspace.selected.includes(current?.id))await selectFile(workspace.selected[0]);
+  status('Настройки задачи снова в монтаже'+(missing.length?' · отсутствуют '+plural(missing.length,'файл','файла','файлов'):'')+'. '+(isMac()?'⌘Z':'Ctrl+Z')+' вернёт прежние.');}
 
  /* ---------- Open / close ---------- */
  async function open(){visible=true;if(opening)return opening;if(loaded){events();updateStage();return;}
@@ -770,6 +772,7 @@
    settingsHTML();renderFiles();renderLibrary();updateMode();renderActive();renderJobs();$('cm-cancel').disabled=$('cm-cancel').hidden=!busy;updateUndo();if(visible)events();
    // Reopening the app shows a clip right away instead of an empty viewer over a full batch.
    if(!current)showFirstClip();
+   offerShellOnce();
    status(!available?'FFmpeg не найден. Запустите CreoMaker через файл запуска.':dropped.length?'Повреждённые пресеты не загружены ('+dropped.map(d=>d.name).join(', ')+'). Остальные настройки восстановлены.':'',!available||!!dropped.length);
   })().catch(e=>{loaded=false;throw e;}).finally(()=>{opening=null;});return opening;}
  function setVisible(value){visible=value;if(!value){stopInlineAudio();editor.pause();for(const id of ['cm-player-dialog','cm-plan-dialog','cm-advanced-dialog','cm-confirm-dialog'])if($(id)?.open)$(id).close();$('cm-player').pause();source?.close();source=null;}}
@@ -1096,6 +1099,19 @@
   metadataFields();save();updateEstimate();
  });
 
+ /* ---------- Program shell ---------- */
+ // The update button replaces only the code inside the window. What the window itself does (taskbar progress,
+ // notifications, the question before closing) comes with the installer, so an older window is told about it.
+ const SHELL_LEVEL=2,DOWNLOAD='https://github.com/sightless-dev/Creomaker-4/releases/tag/desktop-latest';
+ const shellIsOld=()=>!!window.creoDesktop?.isDesktop&&(window.creoDesktop.level||1)<SHELL_LEVEL;
+ async function offerShell(){
+  if(await askConfirm('Осталось обновить саму программу','Скачайте установщик и запустите его поверх этой версии. После этого заработают прогресс на панели задач, уведомление о готовности и вопрос перед закрытием. Файлы и настройки останутся.','Скачать'))window.open(DOWNLOAD);
+ }
+ async function offerShellOnce(){
+  if(!shellIsOld()||await workspaceStore.getSetting('creoShellOffered').catch(()=>0)>=SHELL_LEVEL)return;
+  await workspaceStore.setting('creoShellOffered',SHELL_LEVEL).catch(()=>{});await offerShell();
+ }
+
  /* ---------- GitHub Updater ---------- */
  let updatePending=null,updateResetTimer=null;
  async function installUpdate(){
@@ -1109,7 +1125,7 @@
    sessionStorage.removeItem('creoToken');
    if(lbl)lbl.textContent='Обновлено!';
    status('Обновление успешно установлено ('+plural(r.filesUpdated||0,'файл','файла','файлов')+'). Перезагружаем студию…');
-   setTimeout(()=>window.location.reload(),600);
+   setTimeout(async()=>{if(settingsDirty)await persist().catch(()=>{});window.location.reload();},600);
   }catch(e){
    events();
    btn.disabled=false;
@@ -1137,6 +1153,7 @@
    }else{
     updatePending=null;
     btn.classList.remove('primary');btn.classList.add('quiet');
+    if(shellIsOld()){if(lbl)lbl.textContent='Проверить обновления';return offerShell();}
     if(lbl)lbl.textContent='Актуальная версия';
     status('У вас установлена актуальная версия CreoMaker (v'+(res.currentVersion||'1.1.0')+(res.currentSha?' · '+res.currentSha:'')+').');
     updateResetTimer=setTimeout(()=>{if(!updatePending&&lbl)lbl.textContent='Проверить обновления';},4000);
@@ -1150,6 +1167,6 @@
 
  /** Files opened with CreoMaker from Explorer or Finder. */
  async function addPaths(paths){await open();await upload(paths.map(p=>({name:p.split(/[\\/]/).pop(),localPath:p})),'inputs');}
- window.CreoMaker={open,setVisible,close,refreshLibrary,stopPlayback,playMix,undo,redo,savePreset:()=>{openPresetForm('create');$('cm-preset-form').scrollIntoView({block:'nearest'});},montage:name=>editor.command(name),addPaths:paths=>addPaths(paths).catch(e=>status(userMessage(e),true))};
+ window.CreoMaker={open,setVisible,close,refreshLibrary,stopPlayback,playMix,undo,redo,saveNow:()=>settingsDirty?persist():null,savePreset:()=>{openPresetForm('create');$('cm-preset-form').scrollIntoView({block:'nearest'});},montage:name=>editor.command(name),addPaths:paths=>addPaths(paths).catch(e=>status(userMessage(e),true))};
 })();
 

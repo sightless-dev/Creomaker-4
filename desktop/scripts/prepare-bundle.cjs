@@ -75,7 +75,7 @@ async function prepareCode() {
   const pkg = JSON.parse(await fsp.readFile(path.join(repoRoot, 'package.json'), 'utf8'));
   const commitSha = process.env.GITHUB_SHA || git('rev-parse', 'HEAD');
   const commitTime = git('log', '-1', '--format=%cI', commitSha) || new Date().toISOString();
-  const meta = { version: pkg.version, commitSha, repo: 'sightless-dev/Creomaker-4', branch: 'main', updatedAt: commitTime };
+  const meta = { version: pkg.version, commitSha, commitTime, repo: 'sightless-dev/Creomaker-4', branch: 'main', updatedAt: commitTime };
   await fsp.writeFile(path.join(out, '.update-meta.json'), JSON.stringify(meta, null, 2));
   const bundleInfo = { buildId: commitSha.slice(0, 12) + '-' + Date.now(), commitSha, commitTime, version: pkg.version, platform, arch };
   await fsp.writeFile(path.join(out, '.desktop-bundle.json'), JSON.stringify(bundleInfo, null, 2));
