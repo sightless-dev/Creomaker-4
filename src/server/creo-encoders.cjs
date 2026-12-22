@@ -3,7 +3,8 @@
 
    A graphics card is not always faster: the frames first have to travel to it, and an old card can lose to a new
    processor. So «Авто» measures the real work once (decode a 1080×1920 clip, scale, encode, several encodes side by
-   side) and remembers the result until FFmpeg changes or a month has passed. */
+   side) and remembers the result until FFmpeg changes or a month has passed. The measurement waits for a quiet
+   moment: an export never waits for it and starts with the graphics card if one works. */
 const fs = require('node:fs/promises');
 const { statSync } = require('node:fs');
 const path = require('node:path');
@@ -18,53 +19,66 @@ const candidates = platform => platform === 'darwin' ? ['h264_videotoolbox'] : p
 /** Seconds one encode of a typical 20-second piece takes, start-up included, while `parallel` of them run. */
 const estimate = speed => speed.start + TYPICAL_FRAMES * speed.parallel / speed.rate;
 
-/** GPU encoders first tried by a tiny encode, then timed together with the processor. */
-async function detect(engine, { settings, slots, refresh = false } = {}) {
-  const platform = engine.platform || process.platform, file = engine.dataDir && path.join(engine.dataDir, 'encoders.json');
-  const key = crypto.createHash('sha1').update(JSON.stringify([VERSION, platform, os.cpus()[0]?.model, engine.cores, identity(engine.ffmpeg), settings.preset, settings.crf])).digest('hex');
+const memory = engine => engine.dataDir && path.join(engine.dataDir, 'encoders.json');
+const identity = file => { try { const s = statSync(file); return [s.size, Math.round(s.mtimeMs)]; } catch { return []; } };
+const keyOf = (engine, settings) => crypto.createHash('sha1').update(JSON.stringify([VERSION, engine.platform || process.platform, os.cpus()[0]?.model, engine.cores, identity(engine.ffmpeg), settings.preset, settings.crf])).digest('hex');
+async function remember(engine, settings, result) {
+  const file = memory(engine);
+  if (file) await fs.writeFile(file, JSON.stringify({ key: keyOf(engine, settings), measuredAt: Date.now(), result }, null, 2)).catch(() => {});
+}
+
+/** What this computer can encode with, known within a second: the remembered comparison, or only a tiny encode with
+    every GPU encoder, and then a graphics card that works goes first. `measured: false` asks for compare() later. */
+async function detect(engine, { settings, refresh = false } = {}) {
+  const file = memory(engine);
   if (file && !refresh) {
     const known = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => null);
-    if (known?.key === key && Date.now() - known.measuredAt < MONTH) return known.result;
+    if (known?.key === keyOf(engine, settings)) return { ...known.result, measured: Date.now() - known.measuredAt < MONTH };
   }
-  const checked = await Promise.all(candidates(platform).map(async encoder => {
+  const checked = await Promise.all(candidates(engine.platform || process.platform).map(async encoder => {
     try {
       const start = performance.now();
       await engine.run('ffmpeg', ['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=30', '-frames:v', '10', ...engine.codec({ ...settings, encoder }), '-an', '-f', 'null', '-'], { signal: AbortSignal.timeout(10000) });
       return { encoder, elapsed: performance.now() - start };
     } catch { return null; }
   }));
-  const available = checked.filter(Boolean).sort((a, b) => a.elapsed - b.elapsed).map(x => x.encoder);
-  let speed = {};
-  if (available.length) speed = await measure(engine, [...available, 'libx264'], { settings, slots }).catch(() => ({}));
-  const order = [...available, 'libx264'];
-  if (Object.keys(speed).length) order.sort((a, b) => (speed[a] ? estimate(speed[a]) : Infinity) - (speed[b] ? estimate(speed[b]) : Infinity));
-  const result = { available, preferred: order[0], order, speed };
-  if (file) await fs.writeFile(file, JSON.stringify({ key, measuredAt: Date.now(), result }, null, 2)).catch(() => {});
-  return result;
+  const available = checked.filter(Boolean).sort((a, b) => a.elapsed - b.elapsed).map(x => x.encoder), order = [...available, 'libx264'];
+  const result = { available, preferred: order[0], order, speed: {} };
+  if (!available.length) await remember(engine, settings, result);
+  return { ...result, measured: !available.length };
 }
 
-const identity = file => { try { const s = statSync(file); return [s.size, Math.round(s.mtimeMs)]; } catch { return []; } };
+/** Times the working GPU encoders against the processor and remembers the order. It takes some seconds of a busy
+    processor, so it runs at a low priority, and `signal` ends it as soon as there is real work to do. */
+async function compare(engine, { available }, { settings, slots, signal }) {
+  const order = [...available, 'libx264'], speed = await measure(engine, order, { settings, slots, signal });
+  if (Object.keys(speed).length) order.sort((a, b) => (speed[a] ? estimate(speed[a]) : Infinity) - (speed[b] ? estimate(speed[b]) : Infinity));
+  const result = { available, preferred: order[0], order, speed };
+  await remember(engine, settings, result);
+  return { ...result, measured: true };
+}
 
 /** {encoder: {rate, start, parallel}}: frames per second of all parallel encodes together and seconds of start-up. */
-async function measure(engine, encoders, { settings, slots }) {
+async function measure(engine, encoders, { settings, slots, signal }) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'creomaker-speed-')), clip = path.join(dir, 'clip.mp4'), speed = {};
+  const within = ms => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
   try {
-    await engine.run('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30,noise=alls=5:allf=t', '-frames:v', String(CLIP_FRAMES), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', clip], { signal: AbortSignal.timeout(60000) });
+    await engine.run('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30,noise=alls=5:allf=t', '-frames:v', String(CLIP_FRAMES), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', clip], { background: true, signal: within(60000) });
     for (const encoder of encoders) {
       try {
         const { parallel, threads } = slots(encoder), video = engine.codec({ ...settings, encoder });
         const args = frames => ['-threads', String(threads), '-i', clip, '-vf', 'crop=1058:1882,scale=1080:1920,format=yuv420p', '-frames:v', String(frames), ...video.slice(0, video.indexOf('-c:a')), '-bf', '0', '-an', '-f', 'null', '-'];
         const time = async frames => {
           const start = performance.now();
-          await Promise.all(Array.from({ length: parallel }, () => engine.runAccelerated(args(frames), { threads, signal: AbortSignal.timeout(30000) })));
+          await Promise.all(Array.from({ length: parallel }, () => engine.runAccelerated(args(frames), { threads, background: true, signal: within(30000) })));
           return (performance.now() - start) / 1000;
         };
         const warm = await time(WARM_FRAMES), full = await time(CLIP_FRAMES), rate = parallel * (CLIP_FRAMES - WARM_FRAMES) / Math.max(.05, full - warm);
         speed[encoder] = { rate: Math.round(rate), start: Math.round(Math.max(0, warm - WARM_FRAMES * parallel / rate) * 1000) / 1000, parallel };
-      } catch {}
+      } catch (error) { if (signal?.aborted) throw error; }
     }
     return speed;
-  } finally { await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
+  } finally { await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); }
 }
 
 /** Ways to feed a GPU encoder, fastest first; the last one (no flags) is plain CPU decoding with frames in memory.
@@ -106,4 +120,4 @@ function withDecode(args, flags) {
   return out;
 }
 
-module.exports = { detect, measure, estimate, candidates, decodeAttempts, withDecode, isUpload };
+module.exports = { detect, compare, estimate, candidates, decodeAttempts, withDecode, isUpload };

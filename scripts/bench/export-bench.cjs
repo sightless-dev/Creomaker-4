@@ -28,7 +28,7 @@ function fixture(name, args) {
   const report = { app: path.basename(path.resolve(app)), computer: `${os.cpus()[0].model.trim()} · ${os.cpus().length} threads · ${os.type()} ${os.release()}`, ffmpeg: spawnSync(exe('ffmpeg'), ['-version'], { encoding: 'utf8' }).stdout.split('\n')[0], runs: [] };
   const save = () => fs.writeFileSync(out, JSON.stringify(report, null, 2));
   let started = performance.now();
-  report.hardware = await engine.hardware();
+  report.hardware = engine.compareEncoders ? await engine.compareEncoders() : await engine.hardware();
   report.hardwareSeconds = +((performance.now() - started) / 1000).toFixed(1);
   const gpu = { h264_amf: 'amd', h264_nvenc: 'nvidia', h264_qsv: 'intel', h264_videotoolbox: 'apple' }[report.hardware.available[0]];
   console.log('encoders', report.hardware.available.join(', ') || 'none', '· auto =', report.hardware.preferred, '· measured in', report.hardwareSeconds, 's');

@@ -672,9 +672,12 @@ dialog.modal::backdrop { background: rgba(6, 8, 14, 0.42); }
 }
 /* Solid surfaces instead of glass when the system asks for less transparency. */
 @media (prefers-reduced-transparency: reduce) {
-  :root { --glass: var(--glass-solid); --glass-float: var(--glass-solid); --glass-modal: var(--glass-solid); }
-  dialog.modal, .cm-toast, .glass-bar, .cm-popover-body { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  :root:root { --glass: var(--glass-solid); --glass-float: var(--glass-solid); --glass-modal: var(--glass-solid); }
+  * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 }
+/* Floating layers do not blur what is behind them where the processor draws the window (see shell.js). */
+:root.is-solid { --glass-float: var(--glass-solid); --glass-modal: var(--glass-solid); }
+.is-solid * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 @media (prefers-contrast: more) {
   :root { --hairline: rgba(127, 127, 127, 0.5); --muted: var(--text-2); }
 }

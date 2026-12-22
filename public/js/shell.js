@@ -12,6 +12,14 @@
   // older shell keeps the native title bar, so it must not get drag regions or traffic-light padding.
   if (desktop?.isDesktop && desktop.platform) root.classList.add('has-custom-frame');
 
+  // Without a usable graphics card the processor draws the window. Blurring under a running video takes a third of
+  // the frames there, so floating layers become solid.
+  requestIdleCallback(() => {
+    const gl = document.createElement('canvas').getContext('webgl', { failIfMajorPerformanceCaveat: true, powerPreference: 'low-power' });
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    root.classList.toggle('is-solid', !gl);
+  });
+
   document.addEventListener('DOMContentLoaded', () => {
     const app = $('app');
     if (!app) return;

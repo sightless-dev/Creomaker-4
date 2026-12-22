@@ -65,6 +65,15 @@ function tiktokWorkers({cores=1,gpu=false,files=Infinity,limit=0}={}){
   const threads=limit?Math.max(1,Math.floor(limit/parallel)):0;
   return {parallel,x264Threads:Math.min(6,threads||Math.ceil(cores*1.5/parallel)),threads};
 }
+/** Unfinished parts live next to the results, on the same disk: a finished file only changes its name. */
+const workPrefix='.creomaker-work-';
+const workFolder=async outDir=>{await fs.mkdir(outDir,{recursive:true});return fs.mkdtemp(path.join(path.dirname(outDir),workPrefix));};
+/** Windows may hold or scan files for many seconds. A finished export waits for that one second at most, and a part
+    that cannot be removed is no reason to call the export failed: creo-api.cjs removes leftovers at a later start. */
+const discard=folder=>new Promise(done=>{
+  const timer=setTimeout(done,1000);
+  fs.rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:250}).catch(()=>{}).then(()=>{clearTimeout(timer);done();});
+});
 function preferredStream(streams,type,score){
   return streams.filter(stream=>stream.codec_type===type).sort((a,b)=>
     Number(a.disposition?.attached_pic||0)-Number(b.disposition?.attached_pic||0)||
@@ -78,13 +87,14 @@ class Engine {
   /** Every process started here is known, so closing the app leaves no FFmpeg behind. */
   own(child){this.children.add(child);const gone=()=>this.children.delete(child);child.once('close',gone);child.once('error',gone);return child;}
   stop(){for(const child of this.children)child.kill();}
-  run(tool,args,{signal,progress,duration=1,threads=0}={}) {return new Promise((resolve,reject)=>{
+  run(tool,args,{signal,progress,duration=1,threads=0,background=false}={}) {return new Promise((resolve,reject)=>{
     if(signal?.aborted)return reject(Error('Обработка остановлена.'));
     const ff=tool==='ffmpeg';if(ff){args=args.flatMap((v,i)=>v==='-i'&&args[i-1]!=='lavfi'?['-protocol_whitelist','file,pipe','-i']:[v]);}else args=['-protocol_whitelist','file,pipe',...args];
     const th=Number(threads)||0;
     const threadFlags=th>0?['-threads',String(th),'-filter_threads',String(th),'-filter_complex_threads',String(th)]:['-threads','0'];
     const all=ff?['-hide_banner','-nostdin','-loglevel','error',...threadFlags,...args.slice(0,-1),'-threads',String(th),'-progress','pipe:1','-nostats',args.at(-1)]:args;
     const child=this.own(spawn(ff?this.ffmpeg:this.ffprobe,all,{windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']}));let output='',error='',line='';
+    if(background)try{os.setPriority(child.pid,os.constants.priority.PRIORITY_BELOW_NORMAL);}catch{}
     const abort=()=>child.kill();signal?.addEventListener('abort',abort,{once:true});
     child.stdout.on('data',b=>{if(!ff){output+=b;if(output.length>1000000)child.kill();return;}line+=b;const lines=line.split('\n');line=lines.pop();for(const l of lines){const m=/^out_time_us=(\d+)/.exec(l);if(m)progress?.(Math.min(.995,Number(m[1])/1000000/duration));}});
     child.stderr.on('data',b=>{error=(error+b).slice(-5000)});
@@ -125,8 +135,15 @@ class Engine {
   quality(s){return s.bitrateEnabled?['-b:v',s.bitrate+'k','-maxrate',s.bitrate+'k','-bufsize',s.bitrate*2+'k']:['-crf',String(s.crf)];}
   /** Encoders that work here and the order in which «Авто» tries them, fastest first (see creo-encoders.cjs). */
   hardware({refresh=false}={}){
-    if(!this.hardwarePromise||refresh)this.hardwarePromise=Encoders.detect(this,{refresh,settings:{...defaults},slots:encoder=>Render.encodeSlots({cores:this.cores,gpu:Render.isGpu(encoder)})});
+    if(!this.hardwarePromise||refresh)this.hardwarePromise=Encoders.detect(this,{refresh,settings:{...defaults}});
     return this.hardwarePromise;
+  }
+  /** Finds out that order by a real measurement, if that is still to be done. For a moment without exports. */
+  async compareEncoders(signal){
+    const hardware=await this.hardware();if(hardware.measured!==false)return hardware;
+    const measured=await Encoders.compare(this,hardware,{signal,settings:{...defaults},slots:encoder=>Render.encodeSlots({cores:this.cores,gpu:Render.isGpu(encoder)})})
+      .catch(error=>{if(signal?.aborted)throw error;return {...hardware,measured:true};});
+    this.hardwarePromise=Promise.resolve(measured);return measured;
   }
   /** True when this FFmpeg build has the filter. */
   async supports(filter){
@@ -234,11 +251,10 @@ class Engine {
     const hardware=cpuOnly?{available:[],preferred:'libx264'}:await this.hardware();s.encoder=profileEncoder||(s.acceleration==='cpu'?'libx264':s.acceleration==='auto'?hardware.preferred:({amd:'h264_amf',nvidia:'h264_nvenc',intel:'h264_qsv',apple:'h264_videotoolbox'})[s.acceleration]||'libx264');
     if(!s.encoder.startsWith('lib')&&!hardware.available.includes(s.encoder))throw Error('Выбранный GPU-кодировщик недоступен. Выберите «Авто» или CPU.');
     const encoders=s.acceleration==='auto'&&!profileEncoder?(hardware.order||[...hardware.available,'libx264']):[s.encoder];
-    await fs.mkdir(outDir,{recursive:true});
-    const work=await fs.mkdtemp(path.join(path.dirname(outDir),'.creomaker-work-'));
+    const work=await workFolder(outDir);
     const job={settings:s,inputs,tails,intros,music,tailMusic,edits:request.edits,outDir,work,encoders,signal,reportDir,onUpdate,resolveOverlay};
     try{return await (s.mode==='clean'?Render.renderClean:Render.renderVariants)(this,job);}
-    finally{await fs.rm(work,{recursive:true,force:true,maxRetries:5,retryDelay:200});}
+    finally{await discard(work);}
   }
   /** TikTok: fixed bitrate at the encoder's fastest setting. The VBV buffer is one second long and x264 starts it
       half full, so the average lands within about 1 % of the chosen bitrate even for 3-second clips (with FFmpeg's
@@ -264,8 +280,7 @@ class Engine {
     let encoderIndex=0;
     const cores=Math.max(1,this.cores||os.availableParallelism?.()||os.cpus().length||1);
     const {parallel,x264Threads,threads}=tiktokWorkers({cores,gpu:!encoders[0].startsWith('lib'),files:inputs.length,limit:s.threads});
-    await fs.mkdir(outDir,{recursive:true});
-    const work=await fs.mkdtemp(path.join(path.dirname(outDir),'.creomaker-work-'));
+    const work=await workFolder(outDir);
     const outputs=[],failed=[],active=new Map(),total=inputs.length;let next=0,done=0;
     const working=()=>[...active.keys()].map(i=>inputs[i].name);
     const label=()=>{const names=working();return 'TikTok · '+(done+failed.length)+' из '+total+(names.length?' · '+names.join(', '):'');};
@@ -311,10 +326,10 @@ class Engine {
     try{
       const results=await Promise.allSettled(Array.from({length:parallel},worker));
       const rejected=results.find(r=>r.status==='rejected');if(rejected)throw rejected.reason;
-    }finally{await fs.rm(work,{recursive:true,force:true});}
+    }finally{await discard(work);}
     if(failed.length)throw Error('Не удалось перекодировать '+failed.length+' из '+total+': '+failed.slice(0,3).map(f=>'«'+f.name+'» ('+f.error+')').join('; ')+(failed.length>3?' и ещё '+(failed.length-3):'')+'. Остальные файлы сохранены.');
     update('Готово · '+done+' из '+total);
     return outputs;
   }
 }
-module.exports={Engine,tiktokWorkers,decodeAttempts,withDecode,config,videoGain,musicFilter,musicSpan,editConfig,uniqueFilter,processingSettings,formats,defaults,videoExts,imageExts,audioExts};
+module.exports={Engine,workPrefix,tiktokWorkers,decodeAttempts,withDecode,config,videoGain,musicFilter,musicSpan,editConfig,uniqueFilter,processingSettings,formats,defaults,videoExts,imageExts,audioExts};

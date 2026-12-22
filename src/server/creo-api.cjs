@@ -1,7 +1,7 @@
 // Same-origin localhost API. Media paths are opaque IDs. The only exception is the desktop build:
 // its own window may link a local file by absolute path (route `link`) so the file is read in place instead of copied.
 const fs=require('node:fs');const fsp=require('node:fs/promises');const path=require('node:path');const os=require('node:os');const crypto=require('node:crypto');const {pipeline}=require('node:stream/promises');const {Transform}=require('node:stream');const {execFile,execFileSync,spawn}=require('node:child_process');
-const {Engine,config,editConfig,defaults,formats,videoExts,imageExts,audioExts}=require('./creo-engine.cjs');
+const {Engine,workPrefix,config,editConfig,defaults,formats,videoExts,imageExts,audioExts}=require('./creo-engine.cjs');
 const Profiles=require('../shared/creo-profiles.js');
 const {bundledLibrary,ensureUserLibrary,userGroups,userFolderFor}=require('./creo-library.cjs');
 const Updater=require('./creo-updater.cjs');
@@ -148,7 +148,17 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   await scanDir(results,true);
   if(path.resolve(results)!==path.resolve(defaultResults))await scanDir(defaultResults,true);
   for(const store of [overlays,waves])store.prune().catch(()=>{});
+  removeLeftovers().catch(()=>{});
  })();
+ /** Unfinished parts of exports that were cut off (a power loss, a killed process) stay next to the results. Folders
+     touched within the last hour may belong to an export that is still running in another copy of the program. */
+ async function removeLeftovers(){
+  for(const folder of new Set([results,defaultResults,...[...jobs.values()].map(j=>path.dirname(j.outputDir))].map(d=>path.resolve(d))))
+   for(const name of (await fsp.readdir(folder).catch(()=>[])).filter(name=>name.startsWith(workPrefix))){
+    const file=path.join(folder,name),stat=await fsp.stat(file).catch(()=>null);
+    if(stat&&Date.now()-stat.mtimeMs>3600e3)await fsp.rm(file,{recursive:true,force:true}).catch(()=>{});
+   }
+ }
  function openInFileManager(folder){
   const command={win32:'explorer.exe',darwin:'/usr/bin/open'}[process.platform]||'xdg-open';
   return new Promise((resolve,reject)=>{
@@ -167,8 +177,17 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   if(req.headers.range){const match=/^bytes=(\d*)-(\d*)$/.exec(req.headers.range);if(!match||(!match[1]&&!match[2])){res.writeHead(416,{'Content-Range':'bytes */'+stat.size});return res.end();}start=match[1]?Number(match[1]):Math.max(0,stat.size-Number(match[2]));end=match[1]&&match[2]?Math.min(end,Number(match[2])):end;if(start>end||start>=stat.size){res.writeHead(416,{'Content-Range':'bytes */'+stat.size});return res.end();}status=206;headers['Content-Range']=`bytes ${start}-${end}/${stat.size}`;}
   headers['Content-Length']=Math.max(0,end-start+1);res.writeHead(status,headers);if(req.method==='HEAD')return res.end();await pipeline(fs.createReadStream(file,{start,end}),res);
  }
+ /* «Авто» compares the encoders only while nothing is being exported, and an export ends the comparison. */
+ let comparison=null;
+ function compareEncoders(){
+  if(!comparison&&!active&&!starting&&!queue.length&&engine.compareEncoders){
+   const ctrl=new AbortController();
+   comparison={ctrl,done:engine.compareEncoders(ctrl.signal).catch(()=>{}).finally(()=>{comparison=null;})};
+  }
+  return comparison?.done;
+ }
  function startJob(job,request,folder){
-   const ctrl=new AbortController();active={id:job.id,ctrl};job.status='running';job.label='Запуск';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
+   const ctrl=new AbortController();active={id:job.id,ctrl};comparison?.ctrl.abort();job.status='running';job.label='Запуск';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
    engine.process(request,resolveMedia,folder,{signal:ctrl.signal,reportDir:stateDir(job),resolveOverlay:id=>overlays.resolve(id),onUpdate:u=>{job.progress=Math.max(job.progress,u.progress);if(u.total)job.total=u.total;job.active=u.active;const completedFile=u.outputs.length>job.outputs.length;const checkChanged=u.outputs.some(output=>verifiedStates.get(output.name)!==output.verification?.status);for(const output of u.outputs)verifiedStates.set(output.name,output.verification?.status);job.outputs=u.outputs;if(completedFile||checkChanged)persistJob(structuredClone(job)).catch(e=>{job.error='Не удалось записать историю: '+e.message;ctrl.abort();});job.label=u.label;if(lastLog!==u.label){job.logs.push({time:new Date().toISOString(),text:u.label});job.logs=job.logs.slice(-250);lastLog=u.label;}if(Date.now()-last>300){last=Date.now();broadcast(job);}}})
    .then(outputs=>{job.outputs=outputs;job.status='completed';job.progress=1;const warnings=outputs.filter(output=>['warning','unavailable'].includes(output.verification?.status)).length;job.label=warnings?'Файлы сохранены. Проверка с замечаниями · '+warnings:'Готово. Все файлы сохранены локально.';})
    .catch(e=>{job.status=ctrl.signal.aborted&&!job.error?'cancelled':'failed';job.error=job.error||e.message;job.label=job.status==='cancelled'?(job.outputs.length?'Остановлено. Готовые файлы сохранены.':'Остановлено.'):'Обработка завершилась с ошибкой. Готовые файлы сохранены.';job.logs.push({time:new Date().toISOString(),text:job.label});})
@@ -275,7 +294,12 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     return true;
    }
    if(route==='library'&&req.method==='GET'){await refreshLibrary();json(res,200,[...media.values()].filter(item=>item.builtin).map(publicMedia));return true;}
-   if(route==='hardware'&&req.method==='GET'){json(res,200,await engine.hardware({refresh:url.searchParams.get('refresh')==='1'&&!active}));return true;}
+   if(route==='hardware'&&req.method==='GET'){
+    // The plain answer comes at once. compare=1 also finds out which encoder is the fastest, refresh=1 forgets what is known.
+    const refresh=url.searchParams.get('refresh')==='1'&&!active,compare=refresh||url.searchParams.get('compare')==='1';
+    let info=await engine.hardware({refresh});if(compare&&info.measured===false){await compareEncoders();info=await engine.hardware();}
+    json(res,200,info);return true;
+   }
    if(route==='upload'&&req.method==='POST'){
     if(importCount>=2){json(res,429,{error:'Дождитесь завершения предыдущей загрузки.'});return true;}
     const kind=url.searchParams.get('kind'),name=path.basename(url.searchParams.get('name')||'').replace(/[\x00-\x1f]/g,''),ext=path.extname(name).toLowerCase();
@@ -443,6 +467,6 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   }catch(e){if(!res.headersSent&&!res.destroyed)json(res,400,{error:e.message});else if(!res.destroyed)res.end();}
   return true;
  }
- return {handle,ready,summaryJobs:()=>[...jobs.values()].map(j=>({id:'creo:'+j.id,kind:'creo',status:j.status})),close(){queue.length=0;active?.ctrl.abort();engine.stop?.();for(const c of clients)c.end();clients.clear();}};
+ return {handle,ready,summaryJobs:()=>[...jobs.values()].map(j=>({id:'creo:'+j.id,kind:'creo',status:j.status})),close(){queue.length=0;active?.ctrl.abort();comparison?.ctrl.abort();engine.stop?.();for(const c of clients)c.end();clients.clear();}};
 }
 module.exports={createCreoAPI};

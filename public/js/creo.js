@@ -207,13 +207,23 @@
  }
  /* The status bar and «Устройство» name the encoder CreoMaker picked, in plain words. */
  const encoderNames={h264_nvenc:'Видеокарта NVIDIA',hevc_nvenc:'Видеокарта NVIDIA',h264_amf:'Видеокарта AMD',hevc_amf:'Видеокарта AMD',h264_qsv:'Графика Intel',hevc_qsv:'Графика Intel',h264_videotoolbox:'Apple VideoToolbox',hevc_videotoolbox:'Apple VideoToolbox',libx264:'Процессор'};
- let hardwareInfo=null;
+ let hardwareInfo=null,hardwareTimer=0;
  function engineStatus(){const el=$('cm-ffmpeg');if(!el)return;el.classList.toggle('is-ready',available);el.classList.toggle('is-error',!available);
   const name=hardwareInfo?encoderNames[hardwareInfo.preferred]||hardwareInfo.preferred:'';
   el.textContent=available?'Готов'+(name?' · '+name:''):'FFmpeg не найден';
   el.title=available?'Кодирование: '+(name||'определяется')+'. Всё обрабатывается на этом компьютере.':'Без FFmpeg обработка недоступна.';
   if($('cm-hardware-name'))$('cm-hardware-name').textContent=name||(available?'Определяем…':'FFmpeg не найден');}
- async function detectHardware(again=false){try{hardwareInfo=await api('hardware',{query:again?'?refresh=1':''});}catch{hardwareInfo=null;}engineStatus();return hardwareInfo;}
+ async function detectHardware(query=''){
+  clearTimeout(hardwareTimer);
+  try{hardwareInfo=await api('hardware',{query});}catch{hardwareInfo=null;}
+  engineStatus();if(hardwareInfo?.measured===false)hardwareTimer=setTimeout(compareHardware,5000);
+  return hardwareInfo;
+ }
+ /* The first answer only says what works. Which encoder is the fastest takes some seconds of a busy computer, so the
+    server is asked at a quiet moment: no export, nothing plays, nobody touches the window. */
+ let lastInput=0;for(const type of ['pointerdown','pointermove','wheel','keydown'])addEventListener(type,()=>{lastInput=performance.now();},{capture:true,passive:true});
+ const quiet=()=>performance.now()-lastInput>10000&&!busy&&!editor.player?.playing&&![...document.querySelectorAll('video,audio')].some(m=>!m.paused);
+ function compareHardware(){if(quiet())detectHardware('?compare=1');else hardwareTimer=setTimeout(compareHardware,5000);}
  function settingsHTML(){const s=workspace.settings;
   const number=(key,label,min,max,step=1)=>settingRow(settingIcons[key],label,`<input data-cm-setting="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${esc(s[key])}">`);
   const select=(key,label,options)=>settingRow(settingIcons[key],label,`<select data-cm-setting="${key}">${options.map(([v,text])=>`<option value="${v}" ${s[key]===v?'selected':''}>${text}</option>`).join('')}</select>`);
@@ -986,7 +996,7 @@
  on('cm-copy-path','click',async()=>{const j=jobs.find(j=>j.id===selectedJob);await navigator.clipboard.writeText(j?.outputDir||currentOutputRoot||'');status('Путь папки скопирован.');});
  on('cm-quality-toggle','change',e=>{checkpoint('качество','setting:quality');workspace.settings.quality=e.target.checked;applyQuality(workspace.settings);syncQuality();save();updateEstimate();
   status(e.target.checked?'Качество: чище картинка, обработка медленнее.':'Скорость: самая быстрая обработка на этом компьютере.');});
- on('cm-detect-gpu','click',async()=>{$('cm-detect-gpu').disabled=true;status('Проверяем видеокарту…');try{const h=await detectHardware(true);const readable=(h?.available||[]).map(a=>encoderNames[a]||a);$('cm-hardware').textContent=readable.length?'Доступно: '+[...new Set(readable)].join(', ')+'. CreoMaker сам выбирает самый быстрый способ.':'Видеокарта не подошла, кодирует процессор.';status('Готово: '+(encoderNames[h?.preferred]||'Процессор'));}finally{$('cm-detect-gpu').disabled=false;}});
+ on('cm-detect-gpu','click',async()=>{$('cm-detect-gpu').disabled=true;status('Проверяем видеокарту…');try{const h=await detectHardware('?refresh=1');const readable=(h?.available||[]).map(a=>encoderNames[a]||a);$('cm-hardware').textContent=readable.length?'Доступно: '+[...new Set(readable)].join(', ')+'. CreoMaker сам выбирает самый быстрый способ.':'Видеокарта не подошла, кодирует процессор.';status('Готово: '+(encoderNames[h?.preferred]||'Процессор'));}finally{$('cm-detect-gpu').disabled=false;}});
  on('cm-empty-list','click',async()=>{if(busy||importTask)throw Error('Дождитесь обработки или загрузки.');checkpoint('скрытие списка');workspace.hiddenSelected=[...new Set([...(workspace.hiddenSelected||[]).filter(id=>(workspace.hiddenInputs||[]).includes(id)),...workspace.selected])];workspace.hiddenInputs=media.filter(m=>m.kind==='inputs').map(m=>m.id);workspace.selected=[];current=null;opened++;await persist();renderFiles();updateStage();status('Список очищен. Файлы остались в локальной библиотеке — их можно вернуть.');});
  const restore=async()=>{checkpoint('возврат списка');const back=(workspace.hiddenInputs||[]).filter(id=>refs.has(id)),marks=new Set(workspace.hiddenSelected||[]),picked=back.filter(id=>marks.has(id)&&!workspace.selected.includes(id));
   workspace.selected=[...workspace.selected,...picked];workspace.hiddenInputs=[];workspace.hiddenSelected=[];dismissToasts(/^(Файл убран|Список очищен)/);await persist();renderFiles();updateStage();if(!current)showFirstClip();

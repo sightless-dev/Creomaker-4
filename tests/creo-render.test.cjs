@@ -121,6 +121,19 @@ test('Actual FFmpeg: a second export reuses parts, one broken file does not stop
  }finally{await x.done();}
 });
 
+test('Actual FFmpeg: temporary files that Windows does not give back do not spoil a finished export',{timeout:120000},async()=>{
+ const x=await setup('busy'),rm=fs.rm;
+ try{
+  const clip=path.join(x.dir,'clip.mp4');await x.counter(clip,30,1);x.add('clip',clip);
+  const working=file=>path.basename(String(file)).startsWith('.creomaker-work-');
+  for(const [name,answer] of [['locked',()=>Promise.reject(Object.assign(Error('EBUSY'),{code:'EBUSY'}))],['slow',()=>new Promise(()=>{})]])for(const mode of ['clean','tiktok']){
+   fs.rm=(file,options)=>working(file)?answer():rm(file,options);
+   const out=path.join(x.dir,name+'-'+mode),done=await x.engine.process({settings:{...plain,mode},inputs:['clip']},x.resolve,out);
+   assert.equal(done.length,1,name+' '+mode);assert.deepEqual(await fs.readdir(out),[done[0].name]);
+  }
+ }finally{fs.rm=rm;await x.done();}
+});
+
 test('Actual FFmpeg: framing, blurred background, zones and texts land where the preview shows them',{timeout:120000},async()=>{
  const x=await setup('frame');
  try{
