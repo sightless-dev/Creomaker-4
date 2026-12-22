@@ -34,6 +34,9 @@
     const theme = document.getElementById('theme-toggle');
     const applyTheme = value => {
       document.documentElement.dataset.theme = value;
+      // The button shows the theme it switches to.
+      theme.innerHTML = UIIcons.icon(value === 'dark' ? 'sun' : 'moon');
+      theme.title = value === 'dark' ? 'Светлая тема' : 'Тёмная тема';
       try { window.creoDesktop?.setTheme?.(value); } catch {}
     };
     const savedTheme = await CreoWorkspaceStore.getSetting('theme').catch(() => null);

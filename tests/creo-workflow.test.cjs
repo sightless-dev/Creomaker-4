@@ -120,9 +120,10 @@ test('updater validates safe paths and applies zip update atomically without tou
   ['Creomaker-4-main/public/hello.txt','updated-ui'],
   ['Creomaker-4-main/data/keep.txt','should-be-ignored']
  ]);
+ const committed='2026-12-20T18:14:00Z';
  const srv=http.createServer((req,res)=>{
   if(req.url.startsWith('/package.json'))res.end(JSON.stringify({version:'1.2.0'}));
-  else if(req.url.startsWith('/commit-info.json'))res.end(JSON.stringify({sha:'abcdef1234567890',commit:{message:'New audio feature'}}));
+  else if(req.url.startsWith('/commit-info.json'))res.end(JSON.stringify({sha:'abcdef1234567890',commit:{message:'New audio feature',committer:{date:committed}}}));
   else if(req.url==='/archive.zip')res.end(zipBuf);
   else{res.statusCode=404;res.end();}
  });
@@ -137,11 +138,36 @@ test('updater validates safe paths and applies zip update atomically without tou
   assert.equal(await fs.readFile(path.join(tmpDir,'data','keep.txt'),'utf8'),'user-data');
   const checkAfter=await Updater.checkUpdate(tmpDir);
   assert.equal(checkAfter.available,false);
+  assert.equal(JSON.parse(await fs.readFile(path.join(tmpDir,'.update-meta.json'),'utf8')).commitTime,committed,'the date of the installed code is kept');
  }finally{
   delete process.env.CREOMAKER_UPDATE_BASE_URL;
   srv.close();
   await fs.rm(tmpDir,{recursive:true,force:true});
  }
+});
+
+test('updater offers only newer code, never the previous program',async()=>{
+ const http=require('node:http'),os=require('node:os'),fs=require('node:fs/promises'),Updater=require('../src/server/creo-updater.cjs');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'creomaker-upd-'));
+ let remote={version:'1.3.0',sha:'a'.repeat(40),date:'2026-12-20T18:14:00Z'};
+ const srv=http.createServer((req,res)=>{
+  if(req.url.startsWith('/package.json'))res.end(JSON.stringify({version:remote.version}));
+  else if(req.url.startsWith('/commit-info.json')&&remote.sha)res.end(JSON.stringify({sha:remote.sha,commit:{message:'x',committer:{date:remote.date}}}));
+  else{res.statusCode=404;res.end();}
+ });
+ await new Promise(r=>srv.listen(0,'127.0.0.1',r));process.env.CREOMAKER_UPDATE_BASE_URL='http://127.0.0.1:'+srv.address().port;
+ const installed=async(version,commitSha,commitTime)=>{await fs.writeFile(path.join(dir,'package.json'),JSON.stringify({version}));await fs.writeFile(path.join(dir,'.update-meta.json'),JSON.stringify({version,commitSha,...(commitTime?{commitTime}:{})}));};
+ const offered=async()=>(await Updater.checkUpdate(dir)).available;
+ try{
+  await installed('1.3.0','b'.repeat(40),'2026-12-22T09:00:00+00:00');assert.equal(await offered(),false,'a branch build is newer than main');
+  await installed('1.3.0','b'.repeat(40),'2026-12-19T09:00:00+00:00');assert.equal(await offered(),true,'main has moved on');
+  await installed('1.3.0','b'.repeat(40));assert.equal(await offered(),true,'code installed by an older updater has no date');
+  await installed('1.3.0','a'.repeat(40),'2026-12-19T09:00:00+00:00');assert.equal(await offered(),false,'the same commit');
+  await installed('1.2.4','b'.repeat(40),'2026-12-22T09:00:00+00:00');assert.equal(await offered(),true,'a newer version number is always an update');
+  await installed('1.4.0','b'.repeat(40),'2026-12-19T09:00:00+00:00');assert.equal(await offered(),false,'an older version number never is');
+  remote={version:'1.3.0',sha:''};await installed('1.3.0','b'.repeat(40),'2026-12-19T09:00:00+00:00');assert.equal(await offered(),false,'GitHub did not name the commit');
+  assert.deepEqual([['1.10.0','1.9.9'],['1.2.4','1.2.4'],['1.2','1.2.1']].map(([a,b])=>Updater.compareVersions(a,b)),[1,0,-1]);
+ }finally{delete process.env.CREOMAKER_UPDATE_BASE_URL;srv.close();await fs.rm(dir,{recursive:true,force:true});}
 });
 
 test('intro: setting, dry plan blocking and preset layers',()=>{

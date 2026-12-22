@@ -6,16 +6,29 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
+const { once } = require('node:events');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/** Function that kept the window busy the longest in a part of a CPU profile, with its callers. Times in ms. */
+function busiest({ nodes, samples, timeDeltas }, from, length) {
+  const byId = new Map(nodes.map(n => [n.id, n])), parent = new Map(), spent = new Map();
+  for (const n of nodes) for (const child of n.children || []) parent.set(child, n.id);
+  let t = 0;
+  samples.forEach((id, i) => { const ms = timeDeltas[i] / 1000; t += ms; if (t >= from && t - ms <= from + length) spent.set(id, (spent.get(id) || 0) + ms); });
+  const [id, ms] = [...spent].sort((a, b) => b[1] - a[1])[0] || [], stack = [];
+  for (let n = id; n && stack.length < 8; n = parent.get(n)) stack.push(byId.get(n).callFrame.functionName || 'anonymous');
+  return stack.length ? Math.round(ms) + ' ms in ' + stack.join(' < ') : '';
+}
+
 async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, stopServer }) {
   fs.mkdirSync(outDir, { recursive: true });
-  const report = { ok: true, platform: process.platform, arch: process.arch, versions: process.versions, origin, codeDir, checks: [], screenshots: [] };
+  const began = Date.now(), report = { ok: true, platform: process.platform, arch: process.arch, versions: process.versions, origin, codeDir, checks: [], screenshots: [] };
   const hardStop = setTimeout(() => { report.ok = false; report.error = 'timeout'; finish(4); }, 240000);
   const js = code => win.webContents.executeJavaScript(code, true);
-  const check = (name, pass, detail = '') => { report.checks.push({ name, pass: !!pass, detail }); if (!pass) report.ok = false; log('[selftest]', pass ? 'PASS' : 'FAIL', name, detail); };
+  // `at`: milliseconds since the start, so a slow step stands out.
+  const check = (name, pass, detail = '') => { report.checks.push({ name, pass: !!pass, detail, at: Date.now() - began }); if (!pass) report.ok = false; log('[selftest]', pass ? 'PASS' : 'FAIL', name, detail); };
   const shot = async name => {
     await sleep(700);
     const image = await win.webContents.capturePage();
@@ -23,8 +36,31 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
     fs.writeFileSync(file, image.toPNG());
     report.screenshots.push(name + '.png');
   };
-  function finish(code) {
-    clearTimeout(hardStop);
+  // Pauses of the window longer than half a second, with the step they came after. `main` is the part of the pause
+  // in which this process itself was busy (it calls FFmpeg synchronously to make the test clip).
+  report.pauses = [];
+  let asked = false, tick = Date.now(), lag = 0;
+  const pulse = setInterval(async () => {
+    lag = Math.max(lag, Date.now() - tick - 100); tick = Date.now();
+    if (asked) return;
+    asked = true; lag = 0;
+    const from = Date.now();
+    await js('0').catch(() => {});
+    const ms = Date.now() - from;
+    if (ms > 500) report.pauses.push({ at: new Date(from).toISOString(), ms, main: Math.max(0, lag), after: report.checks.at(-1)?.name || 'start' });
+    asked = false;
+  }, 100);
+  // CREOMAKER_SELFTEST_PROFILE=1 also writes window.cpuprofile: what the window was doing at every moment.
+  const cdp = process.env.CREOMAKER_SELFTEST_PROFILE === '1' ? win.webContents.debugger : null;
+  if (cdp) try { cdp.attach(); await cdp.sendCommand('Profiler.enable'); await cdp.sendCommand('Profiler.setSamplingInterval', { interval: 2000 }); await cdp.sendCommand('Profiler.start'); report.profileFrom = new Date().toISOString(); } catch (e) { log('[selftest] profile', e.message); }
+  async function finish(code) {
+    clearTimeout(hardStop); clearInterval(pulse);
+    if (cdp?.isAttached()) try {
+      const { profile } = await cdp.sendCommand('Profiler.stop');
+      fs.writeFileSync(path.join(outDir, 'window.cpuprofile'), JSON.stringify(profile));
+      for (const pause of report.pauses) pause.window = busiest(profile, Date.parse(pause.at) - Date.parse(report.profileFrom), pause.ms);
+    } catch (e) { log('[selftest] profile', e.message); }
+    try { report.encoders = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'data', 'encoders.json'), 'utf8')); } catch {}
     report.log = logLines.slice(-200);
     fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
     try { stopServer?.(); } catch {}
@@ -34,6 +70,9 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
   try {
     win.setSize(1440, 900);
     win.center();
+    // Only a window that is really on the screen draws at full speed (run-selftest.cjs shows it on build machines).
+    if (win.isVisible()) win.setAlwaysOnTop(true);
+    report.gpu = app.getGPUFeatureStatus();
 
     // 1. Native tools inside the bundle.
     try {
@@ -48,7 +87,7 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
     // 2. UI loaded and catalog connected (wait until #cm-ffmpeg updates from initial "Локальный обработчик").
     let ready = false;
     for (let i = 0; i < 120 && !ready; i++) {
-      ready = await js("(() => { const el = document.getElementById('cm-ffmpeg'); return !!window.CreoMaker && !!el && el.textContent.trim() !== '' && el.textContent.trim() !== 'Локальный обработчик'; })()");
+      ready = await js("(() => { const el = document.getElementById('cm-ffmpeg'); return !!window.CreoMaker && !!el && el.textContent.trim() !== '' && !['Локальный обработчик', 'Запуск…'].includes(el.textContent.trim()); })()");
       if (!ready) await sleep(500);
     }
     check('UI connected to local server', ready);
@@ -66,8 +105,9 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
       }
       check('On-demand assets banner visible', bannerVisible);
     }
-    const fontOk = await js("document.fonts.ready.then(() => [...document.fonts].some(f => /inter/i.test(f.family) && f.status === 'loaded'))");
-    check('Inter font loaded', fontOk);
+    // The interface uses the system face (Segoe UI Variable / SF Pro) for a native look; Inter stays as a fallback.
+    const font = await js("getComputedStyle(document.body).fontFamily");
+    check('System UI font in use', /segoe ui|-apple-system|system-ui/i.test(font), font);
     const outBar = await js("(() => { const b = document.getElementById('cm-output-bar'), t = document.getElementById('cm-output-dir-text'); return { exists: !!b, hasText: !!(t && t.textContent.trim()) }; })()");
     check('Output directory bar initialized', outBar.exists && outBar.hasText, JSON.stringify(outBar));
 
@@ -103,7 +143,7 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
     await layout('tiktok dark');
 
     await js("document.querySelector('[data-cm-mode=\"clean\"]')?.click()");
-    await js("(() => { const l = document.getElementById('cm-library'); if (l) { l.open = true; document.querySelectorAll('.cm-layers-grid > details').forEach(d => d.open = true); l.scrollIntoView({ block: 'start' }); } })()");
+    await js("(() => { const l = document.getElementById('cm-library'); if (l) { l.open = true; document.querySelectorAll('.cm-lib-card').forEach(d => d.open = true); l.scrollIntoView({ block: 'start' }); } })()");
     await shot('04-library');
 
     // 4. Tail video preview opens a visible dialog and closes again.
@@ -165,7 +205,8 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
 
     // 5b. "Listen with video": upload a generated clip and a music track through the real UI, then play the mix.
     try {
-      const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'creo-mix-'));
+      // The next self test removes this folder with the rest of the data (main.cjs): deleting it here once held the window for 12 s.
+      const tmp = fs.mkdtempSync(path.join(app.getPath('userData'), 'creo-mix-'));
       const clip = path.join(tmp, 'selftest-clip.mp4'), song = path.join(tmp, 'selftest-music.m4a');
       execFileSync(tools.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=5', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=5', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k', clip], { timeout: 60000 });
       execFileSync(tools.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=660:duration=7', '-c:a', 'aac', '-b:a', '64k', song], { timeout: 60000 });
@@ -183,24 +224,97 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
       const songIn = await waitFor("[...document.querySelectorAll('#cm-music-list .cm-track-name')].some(n => /selftest-music/.test(n.textContent))");
       check('Upload through the UI (video + music)', clipIn && songIn, JSON.stringify({ clipIn, songIn }));
       await js("(() => { const m = document.getElementById('cm-music-mix'); if (m && !m.checked) m.click(); [...document.querySelectorAll('#cm-files .cm-file-select')].find(b => /selftest-clip/.test(b.textContent))?.click(); })()");
-      await sleep(2500);
-      await js("window.__selftestAudio = []; { const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { if (this.tagName === 'AUDIO') window.__selftestAudio.push(this); return play.call(this); }; } window.CreoShell.playMix()");
-      await sleep(3500);
-      const mixState = await js(`(() => {
-        const d = document.getElementById('cm-player-dialog'), v = document.getElementById('cm-player');
-        const a = (window.__selftestAudio || []).find(x => !x.paused);
-        return { open: d.open, rows: document.querySelectorAll('.cm-mix-row').length, vt: +v.currentTime.toFixed(2), vw: v.videoWidth, verr: v.error && v.error.code,
-          music: !!a, at: a ? +a.currentTime.toFixed(2) : null, focus: document.activeElement && document.activeElement.id };
-      })()`);
-      check('Listen with video · player opens with the music mixer', mixState.open && mixState.rows >= 1, JSON.stringify(mixState));
-      check('Listen with video · video decodes and plays', mixState.vw > 0 && mixState.vt > 0.3 && !mixState.verr, JSON.stringify(mixState));
-      check('Listen with video · music plays in sync', mixState.music && Math.abs(mixState.at - mixState.vt) < 0.6, JSON.stringify(mixState));
+      // The viewer: a sum over the canvas tells one picture from another.
+      const picture = "(() => { const c = document.getElementById('ed-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let sum = 0, light = 0; for (let i = 0; i < d.length; i += 4001) { sum = (sum * 31 + d[i]) | 0; light += d[i]; } return { sum, light }; })()";
+      const opened = Date.now();
+      const shown = await waitFor(`${picture}.light > 0`, 20);
+      check('Viewer shows the clip', shown, (Date.now() - opened) + ' ms');
+      const position = "(t => { const [m, s] = t.split(' / ')[0].split(':'); return m * 60 + parseFloat(s.replace(',', '.')); })(document.getElementById('cm-position').textContent)";
+      const seeks = [];
+      for (const part of [.2, .7, .4]) {
+        const before = (await js(picture)).sum, at = await js(`(() => { const r = document.querySelector('.tl-clip.is-main').getBoundingClientRect(), y = document.querySelector('.tl-ruler').getBoundingClientRect(); return { x: Math.round(r.left + r.width * ${part}), y: Math.round(y.top + 8) }; })()`), started = Date.now();
+        for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, ...at, ...(type !== 'mouseMove' && { button: 'left', clickCount: 1 }) });
+        while (Date.now() - started < 5000 && (await js(picture)).sum === before) await sleep(10);
+        seeks.push(Date.now() - started);
+      }
+      check('Viewer follows the timeline', seeks.every(ms => ms < 5000), seeks.join(', ') + ' ms');
+      const pieces = "document.querySelectorAll('.tl-clip.is-main').length";
+      await js("window.CreoShell.montage('cut')"); await sleep(200);
+      const cut = await js(pieces); await js('window.CreoShell.undo()'); await sleep(200);
+      const undone = await js(pieces); await js('window.CreoShell.redo()'); await sleep(200);
+      check('Cut, undo and redo', cut === 2 && undone === 1 && await js(pieces) === 2, JSON.stringify({ cut, undone }));
+
+      await js("window.__selftestAudio = []; { const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { if (this.tagName === 'AUDIO') window.__selftestAudio.push(this); return play.call(this); }; } document.querySelector('.tl-ruler').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); window.CreoShell.playMix()");
+      // Build machines are slow at times: every state gets some seconds to come true.
+      await js("window.__selftestFrames = 0; { const count = () => { window.__selftestFrames++; requestAnimationFrame(count); }; count(); }");
+      const playing = Date.now(), first = (await js(picture)).sum;
+      let mixState;
+      do {
+        await sleep(400);
+        mixState = await js(`(() => {
+          const a = window.__selftestAudio.find(x => !x.paused);
+          return { mixer: document.getElementById('ed-mixer').open, rows: document.querySelectorAll('.cm-mix-row').length, at: ${position}, music: a ? +a.currentTime.toFixed(2) : null, moved: ${picture}.sum !== ${first} };
+        })()`);
+        mixState.seconds = (Date.now() - playing) / 1000;
+      } while (mixState.seconds < 12 && !(mixState.at > 1 && mixState.moved && mixState.music !== null && Math.abs(mixState.music - mixState.at) < 0.3));
+      check('Listen with video · the mixer opens next to the timeline', mixState.mixer && mixState.rows >= 2, JSON.stringify(mixState));
+      check('Listen with video · the clip plays', mixState.at > 1 && mixState.moved, JSON.stringify(mixState));
+      check('Listen with video · music plays in sync', mixState.music !== null && Math.abs(mixState.music - mixState.at) < 0.3, JSON.stringify(mixState));
+      if (win.isVisible()) {
+        // A shared build machine can be busy with something else for some seconds, so the best of three tries counts.
+        // Only a try during which the clip kept playing is valid: a still viewer costs nothing.
+        const running = "document.getElementById('cm-play').classList.contains('is-playing')", tries = [];
+        for (let i = 0; i < 6 && tries.length < 3 && !(Math.max(...tries) >= 15); i++) {
+          if (!await js(running)) { await js("document.getElementById('cm-play').click()"); await sleep(300); }
+          const from = await js('window.__selftestFrames'), start = Date.now(); await sleep(1500);
+          const rate = Math.round((await js('window.__selftestFrames') - from) / (Date.now() - start) * 1000);
+          if (await js(running)) tries.push(rate);
+        }
+        check('Playback with the mixer open is smooth', Math.max(...tries) >= 15, tries.join(', ') + ' frames/s');
+      }
       await shot('09-listen-with-video');
-      await js("document.getElementById('cm-player-close').click()");
-      await sleep(500);
-      const stopped = await js("!document.getElementById('cm-player-dialog').open && (window.__selftestAudio || []).every(a => a.paused)");
-      check('Listen with video · closing stops the music', stopped);
-      fs.rmSync(tmp, { recursive: true, force: true });
+      await js("window.CreoShell.showView('library')");
+      const stopped = await js("window.__selftestAudio.length > 0 && window.__selftestAudio.every(a => a.paused)");
+      check('Listen with video · leaving the screen stops the music', stopped);
+
+      // 5c. A real export of the cut clip with the bundled FFmpeg.
+      await js("window.CreoShell.showView('edit'); document.getElementById('ed-mixer').open = false; { const t = document.getElementById('cm-tailmix'); if (t.checked) t.click(); } document.querySelectorAll('#cm-files .cm-file > input:checked').forEach(c => { if (!/selftest-clip/.test(c.parentElement.textContent)) c.click(); })");
+      const exporting = Date.now();
+      await js("document.getElementById('cm-run').click()");
+      const exported = await waitFor("document.getElementById('cm-run-feedback').textContent.trim()", 120);
+      check('Export of a cut clip', exported && /^Готово/.test(await js("document.getElementById('cm-run-feedback').textContent")), await js("document.getElementById('cm-run-feedback').textContent + ' · ' + document.getElementById('cm-ffmpeg').textContent") + ' · ' + (Date.now() - exporting) + ' ms');
+      await js("window.CreoShell.showView('results')");
+      await shot('10-export');
+      await js("window.CreoShell.showView('edit')");
+
+      // 5d. The trash. Windows does not delete a file that a program has open: such a copy goes with the next deletion.
+      const uploads = path.join(app.getPath('userData'), 'data', 'uploads'), row = name => `[...document.querySelectorAll('#cm-files .cm-file')].find(r => r.textContent.includes('${name}'))`;
+      const addCopy = async name => { const file = path.join(tmp, name + '.mp4'); fs.copyFileSync(clip, file); await put(file, 'cm-pick-inputs'); await waitFor(row(name)); await sleep(500); return await js(row(name) + '.dataset.mediaId') + '.mp4'; };
+      const erase = async name => {
+        await js(row(name) + ".querySelector('[data-remove-file]').click(); document.querySelector('[data-open-trash]').click()"); await sleep(300);
+        if (name === 'held') await shot('11-trash');
+        await js("document.getElementById('cm-trash-empty').click()"); await waitFor("document.getElementById('cm-confirm-dialog').open", 10);
+        await js("document.getElementById('cm-confirm-ok').click()"); await waitFor("!document.getElementById('cm-trash-dialog').open", 10);
+        return js("document.getElementById('cm-status').textContent");
+      };
+      const held = await addCopy('held'), next = await addCopy('next'), there = file => fs.existsSync(path.join(uploads, file));
+      const holder = spawn(tools.ffmpeg, ['-v', 'error', '-re', '-stream_loop', '-1', '-i', path.join(uploads, held), '-progress', 'pipe:1', '-f', 'null', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      await once(holder.stdout, 'data');
+      const trash = { said: await erase('held'), kept: there(held) };
+      holder.kill(); await once(holder, 'close');
+      trash.then = await erase('next'); trash.left = [held, next].filter(there).length;
+      check('Trash · a copy that another program holds is deleted later', trash.kept === (process.platform === 'win32') && trash.kept === /держит другая программа/.test(trash.said) && !trash.left, JSON.stringify(trash));
+
+      // 5e. A folder dropped from the disk: its clips are linked where they lie, nothing is copied.
+      const folder = path.join(tmp, 'folder'), beside = path.join('folder', 'drop 2.mp4'), inside = path.join('folder', 'inside', 'drop 1.mp4'), copies = () => fs.readdirSync(uploads).length, copied = copies();
+      fs.mkdirSync(path.join(folder, 'inside'), { recursive: true }); for (const file of [beside, inside]) fs.copyFileSync(clip, path.join(tmp, file));
+      const where = await js("(() => { const r = document.getElementById('cm-files').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()"), hand = win.webContents.debugger;
+      if (!cdp) hand.attach();
+      for (const type of ['dragEnter', 'dragOver', 'dragOver', 'drop']) { await hand.sendCommand('Input.dispatchDragEvent', { type, ...where, data: { items: [], files: [folder], dragOperationsMask: 1 } }); await sleep(150); }
+      await waitFor(row('drop 1'), 20);
+      if (!cdp) hand.detach();
+      const linked = await js("[...document.querySelectorAll('#cm-files .cm-file-select')].map(b => b.title).slice(-2)");
+      check('A dropped folder brings its clips without copying', linked[0]?.endsWith(beside) && linked[1]?.endsWith(inside) && copies() === copied, JSON.stringify({ linked, copies: copies() - copied }));
     } catch (e) { check('Listen with video', false, String(e.message).slice(0, 300)); }
 
     const cspErrors = logLines.filter(l => /Content Security Policy/i.test(l));
@@ -218,6 +332,10 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
     await js("document.querySelectorAll('dialog[open]').forEach(d => d.close())");
     check('Update check responds', /актуальн|доступно обновление/i.test(upd), upd);
     await shot('07-update-check');
+
+    // 7. Glass blurs what is behind it only where a graphics card draws the window.
+    const solid = await js("document.documentElement.classList.contains('is-solid')"), drawing = app.getGPUFeatureStatus().gpu_compositing;
+    check('Glass only with a graphics card', solid === (drawing !== 'enabled'), JSON.stringify({ solid, drawing }));
 
     await js("document.documentElement.dataset.theme = 'light'");
     win.setSize(1100, 720);

@@ -5,6 +5,8 @@ const path = require('node:path');
 const https = require('node:https');
 const http = require('node:http');
 const zlib = require('node:zlib');
+const { move } = require('./creo-files.cjs');
+const { reason: why } = require('./creo-errors.cjs');
 
 const DEFAULT_REPO = 'sightless-dev/Creomaker-4';
 const DEFAULT_BRANCH = 'main';
@@ -55,7 +57,7 @@ function fetchBuffer(urlStr, { timeout = 20000, redirects = 5, headers = {} } = 
       res.on('error', reject);
     });
     req.on('timeout', () => req.destroy(Error('Превышено время ожидания ответа от GitHub.')));
-    req.on('error', err => reject(Error('Не удалось подключиться к GitHub: ' + err.message)));
+    req.on('error', reject);
   });
 }
 
@@ -128,9 +130,17 @@ function extractZipBuffer(buf) {
   return files;
 }
 
+/** 1 when version a is newer than b, -1 when it is older, 0 when they are equal. */
+function compareVersions(a, b) {
+  const [x, y] = [a, b].map(v => String(v).split('.').map(n => parseInt(n, 10) || 0));
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) ? 1 : -1;
+  return 0;
+}
+
 async function readLocalState(root) {
   let currentVersion = '1.0.0';
   let currentSha = '';
+  let currentTime = '';
   try {
     const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
     if (pkg.version) currentVersion = String(pkg.version);
@@ -138,8 +148,9 @@ async function readLocalState(root) {
   try {
     const meta = JSON.parse(await fs.readFile(path.join(root, META_FILE), 'utf8'));
     if (meta.commitSha) currentSha = String(meta.commitSha);
+    if (meta.commitTime) currentTime = String(meta.commitTime);
   } catch {}
-  return { currentVersion, currentSha };
+  return { currentVersion, currentSha, currentTime };
 }
 
 async function fetchRemoteInfo() {
@@ -156,6 +167,7 @@ async function fetchRemoteInfo() {
 
   let remoteVersion = '';
   let remoteSha = '';
+  let remoteTime = '';
   let message = '';
 
   const [pkgRes, commitRes, metaRes] = await Promise.allSettled([
@@ -174,6 +186,7 @@ async function fetchRemoteInfo() {
     try {
       const commit = JSON.parse(commitRes.value.toString('utf8'));
       if (commit.sha) remoteSha = String(commit.sha);
+      if (commit.commit?.committer?.date) remoteTime = String(commit.commit.committer.date);
       if (commit.commit?.message) message = String(commit.commit.message).split('\n')[0].slice(0, 120);
     } catch {}
   }
@@ -185,19 +198,22 @@ async function fetchRemoteInfo() {
   }
 
   if (!remoteVersion && !remoteSha) {
-    const reason = pkgRes.status === 'rejected' ? pkgRes.reason?.message : 'нет ответа от репозитория';
+    const reason = pkgRes.status === 'rejected' ? why(pkgRes.reason) : 'нет ответа от репозитория';
     throw Error('Не удалось проверить обновления на GitHub (' + reason + ').');
   }
-  return { remoteVersion, remoteSha, message, repo, branch };
+  return { remoteVersion, remoteSha, remoteTime, message, repo, branch };
 }
 
 async function checkUpdate(root) {
-  const { currentVersion, currentSha } = await readLocalState(root);
-  const { remoteVersion, remoteSha, message, repo } = await fetchRemoteInfo();
+  const { currentVersion, currentSha, currentTime } = await readLocalState(root);
+  const { remoteVersion, remoteSha, remoteTime, message, repo } = await fetchRemoteInfo();
 
-  const versionDiffers = Boolean(remoteVersion && remoteVersion !== currentVersion);
-  const shaDiffers = Boolean(remoteSha && currentSha && remoteSha !== currentSha);
-  const available = versionDiffers || shaDiffers;
+  // Only newer code is an update. A build made from a branch is ahead of main, and offering main there
+  // would quietly bring the previous program back.
+  const order = remoteVersion ? compareVersions(remoteVersion, currentVersion) : 0;
+  const otherCode = Boolean(remoteSha && currentSha && remoteSha !== currentSha);
+  const older = Date.parse(remoteTime) < Date.parse(currentTime); // false while one of the dates is unknown
+  const available = order > 0 || (order === 0 && otherCode && !older);
 
   return {
     available,
@@ -224,9 +240,11 @@ function zipCommentSha(buf) {
 async function applyUpdate(root) {
   const { repo, branch, baseUrl } = getRepoConfig();
   let remoteSha = '';
+  let remoteTime = '';
   try {
     const info = await fetchRemoteInfo();
     remoteSha = info.remoteSha;
+    remoteTime = info.remoteTime;
   } catch {}
 
   const zipUrl = baseUrl
@@ -253,7 +271,7 @@ async function applyUpdate(root) {
     if (entry.relPath.endsWith('.command')) {
       await fs.chmod(tmp, 0o755).catch(() => {});
     }
-    await fs.rename(tmp, dest);
+    await move(tmp, dest);
     if (['start.cmd', 'Start CreoMaker.cmd', 'Start CreoMaker.command'].includes(entry.relPath) && path.basename(root) === 'app') {
       const parentDest = path.join(path.dirname(root), entry.relPath);
       await fs.copyFile(dest, parentDest).catch(() => {});
@@ -271,13 +289,14 @@ async function applyUpdate(root) {
   const meta = {
     version: newVersion,
     commitSha: remoteSha || '',
+    commitTime: remoteTime || '',
     repo,
     branch,
     updatedAt: new Date().toISOString()
   };
   const metaTmp = path.join(root, META_FILE + '.tmp');
   await fs.writeFile(metaTmp, JSON.stringify(meta, null, 2));
-  await fs.rename(metaTmp, path.join(root, META_FILE));
+  await move(metaTmp, path.join(root, META_FILE));
 
   return {
     ok: true,
@@ -287,4 +306,4 @@ async function applyUpdate(root) {
   };
 }
 
-module.exports = { checkUpdate, applyUpdate, extractZipBuffer, isSafeUpdatePath };
+module.exports = { checkUpdate, applyUpdate, extractZipBuffer, isSafeUpdatePath, compareVersions };

@@ -129,5 +129,8 @@ api.ready.then(() => server.listen(port, '127.0.0.1', () => {
   console.log('CreoMaker · ' + origin);
   openBrowser();
 })).catch(error => { console.error(error.message); process.exitCode = 1; });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { api.close(); server.close(); });
+function stop() { api.close(); server.close(); }
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stop);
+// The desktop shell asks before it closes: FFmpeg is a process of its own and would go on working without a window.
+process.parentPort?.on('message', ({ data }) => { if (data === 'shutdown') { stop(); setTimeout(() => process.exit(0), 300); } });
 

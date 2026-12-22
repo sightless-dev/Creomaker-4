@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" id="light">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -9,7 +9,7 @@
   body {
     display: grid; grid-template-rows: 40px 1fr;
     font: 500 12.5px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", sans-serif;
-    background: #1c1c1e; color: #e4e4e7; user-select: none; cursor: default;
+    background: radial-gradient(70% 60% at 0 0, #2c1119, transparent), radial-gradient(60% 60% at 100% 0, #1b1836, transparent), #0c0d11; color: #e4e4e7; user-select: none; cursor: default;
   }
   .drag { -webkit-app-region: drag; }
   main { display: grid; place-items: center; padding-bottom: 40px; }
@@ -23,6 +23,9 @@
   strong { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
   .bar { width: 160px; height: 2px; border-radius: 2px; background: rgba(255,255,255,.08); overflow: hidden; }
   .bar i { display: block; width: 35%; height: 100%; background: #e5484d; animation: run 1.2s cubic-bezier(.6,0,.4,1) infinite; }
+  html:target body { background: radial-gradient(70% 60% at 0 0, #f3cfd8, transparent), radial-gradient(60% 60% at 100% 0, #d5d3f3, transparent), #e6e8ef; color: #1d1e24; }
+  html:target .bar { background: rgba(0,0,0,.1); }
+  html:target small { color: #62646e; }
   @keyframes run { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
   small { color: #8e8e93; font-size: 11.5px; }
 </style>

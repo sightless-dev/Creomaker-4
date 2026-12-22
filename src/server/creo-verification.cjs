@@ -5,6 +5,8 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { move } = require('./creo-files.cjs');
+const { reason: why } = require('./creo-errors.cjs');
 
 const VERSION = 1;
 const SAMPLE_RATE = 44100;
@@ -30,11 +32,11 @@ async function fileHash(file, signal) {
 function decode(engine, file, seek, args, signal) {
   cancelled(signal);
   return new Promise((resolve, reject) => {
-    const child = spawn(engine.ffmpeg, [
+    const child = engine.own(spawn(engine.ffmpeg, [
       '-hide_banner', '-nostdin', '-loglevel', 'error', '-threads', '1',
       '-filter_threads', '1', '-protocol_whitelist', 'file,pipe',
       '-ss', String(seek), '-i', file, ...args, 'pipe:1'
-    ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }));
     const chunks = [];
     let size = 0;
     let error = '';
@@ -54,7 +56,7 @@ function decode(engine, file, seek, args, signal) {
       signal?.removeEventListener('abort', abort);
       if (signal?.aborted) return reject(Error('Проверка остановлена.'));
       if (oversized) return reject(Error('Превышен размер выборки проверки.'));
-      if (code !== 0) return reject(Error('Не удалось декодировать выборку. ' + error.trim()));
+      if (code !== 0) return reject(Error('Не удалось прочитать файл для проверки: ' + why('FFmpeg: ' + (error.trim() || code)) + '.'));
       resolve(Buffer.concat(chunks));
     });
   });
@@ -165,20 +167,13 @@ async function inspect(engine, file, signal) {
   cancelled(signal);
   const before = await fsp.stat(file);
   const probe = await engine.probe(file, signal);
-  const frames = [];
-  const audio = [];
-  const times = [];
-  for (const fraction of FRACTIONS) {
-    const time = Math.max(0, Math.min(probe.duration * fraction, probe.duration - Math.min(.18, probe.duration / 3)));
-    const pixels = await decode(engine, file, time, ['-an', '-frames:v', '1', '-vf', 'scale=32:32:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo'], signal);
-    frames.push(frameFeatures(pixels));
-    times.push(round(time));
-    if (probe.audio) {
-      const audioTime = Math.max(0, Math.min(time, probe.duration - .4));
-      audio.push(await decode(engine, file, audioTime, ['-vn', '-t', '0.4', '-ac', '2', '-ar', String(SAMPLE_RATE), '-f', 's16le'], signal));
-    }
-  }
-  const digest = await fileHash(file, signal);
+  const times = FRACTIONS.map(fraction => Math.max(0, Math.min(probe.duration * fraction, probe.duration - Math.min(.18, probe.duration / 3))));
+  // Short single-threaded reads: side by side they take as long as one of them.
+  const [digest, frames, audio] = await Promise.all([
+    fileHash(file, signal),
+    Promise.all(times.map(async time => frameFeatures(await decode(engine, file, time, ['-an', '-frames:v', '1', '-vf', 'scale=32:32:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo'], signal)))),
+    probe.audio ? Promise.all(times.map(time => decode(engine, file, Math.max(0, Math.min(time, probe.duration - .4)), ['-vn', '-t', '0.4', '-ac', '2', '-ar', String(SAMPLE_RATE), '-f', 's16le'], signal))) : []
+  ]);
   const after = await fsp.stat(file);
   if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) throw Error('Файл изменился во время проверки. Повторите обработку.');
   const tags = metadata(probe);
@@ -186,7 +181,7 @@ async function inspect(engine, file, signal) {
     sha256: digest, bytes: before.size, duration: probe.duration, fps: probe.frameRate,
     width: probe.displayWidth || probe.width, height: probe.displayHeight || probe.height,
     metadataSha256: hash(JSON.stringify(tags)), metadataKeys: Object.keys(tags), tags,
-    sampleTimes: times, frames,
+    sampleTimes: times.map(round), frames,
     videoFingerprint: hash(JSON.stringify(frames.map(frame => frame.color.map(v => Math.round(v / 4))))),
     audio: probe.audio ? audioFeatures(audio) : null
   };
@@ -195,7 +190,7 @@ async function inspect(engine, file, signal) {
 // Report messages are read by people: Russian decimal comma, sensible precision.
 const ru = (v, digits) => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: digits, useGrouping: false });
 
-function compare(source, output, { requireSignals = true, requireAudio = requireSignals, metadataEnabled = true, mainDuration, tailSeconds = 0 } = {}) {
+function compare(source, output, { requireSignals = true, requireAudio = requireSignals, metadataEnabled = true, mainDuration, tailSeconds = 0, keepsRate = false } = {}) {
   const checks = [];
   const add = (id, label, state, message) => checks.push({ id, label, state, message });
   // Without uniqueness («Подготовка» with no tails) the picture and sound are not meant to differ from the source:
@@ -216,7 +211,7 @@ function compare(source, output, { requireSignals = true, requireAudio = require
   const aspectChanged = Math.abs(source.width / source.height - output.width / output.height) > .01;
   add('composition', 'Композиция кадра', !requireSignals ? 'na' : aspectChanged || edgeDistance >= .035 ? 'changed' : !spatiallyReadable ? 'unavailable' : 'same', !requireSignals ? 'Преобразование не запрошено' : aspectChanged ? 'Изменены пропорции кадра' : !spatiallyReadable ? 'Однородные кадры — недостаточно деталей' : 'Разница пространственных границ ' + ru(edgeDistance, 3));
   const knownFps = Number.isFinite(source.fps) && source.fps > 0 && Number.isFinite(output.fps) && output.fps > 0;
-  add('fps', 'Частота кадров', !requireSignals ? 'na' : !knownFps ? 'unavailable' : Math.abs(source.fps - output.fps) > .05 ? 'changed' : 'same', knownFps ? ru(source.fps, 2) + ' → ' + ru(output.fps, 2) + ' кадр/с' : 'Недостаточно данных о частоте кадров');
+  add('fps', 'Частота кадров', !requireSignals || keepsRate ? 'na' : !knownFps ? 'unavailable' : Math.abs(source.fps - output.fps) > .05 ? 'changed' : 'same', knownFps ? ru(source.fps, 2) + ' → ' + ru(output.fps, 2) + ' кадр/с' : 'Недостаточно данных о частоте кадров');
   const a = source.audio, b = output.audio;
   if (!requireAudio || !a?.audible && !b?.audible) {
     for (const [id, label] of [['audio', 'Аудиоотпечаток'], ['spectrum', 'Спектр звука'], ['amplitude', 'Амплитуда звука']]) add(id, label, 'na', !requireAudio ? 'Преобразование не запрошено' : 'Нет слышимого звука для сравнения');
@@ -261,7 +256,7 @@ async function verify(engine, sourceFile, outputFile, options, baseline, signal)
     await fsp.mkdir(options.reportDir,{recursive:true});
     const file=path.join(options.reportDir,name);
     await fsp.writeFile(file+'.tmp',JSON.stringify(report,null,2));
-    await fsp.rename(file+'.tmp',file);
+    await move(file+'.tmp',file);
   }
   return { ...result, version: VERSION, report: name, sourceSha256: source.sha256, outputSha256: output.sha256 };
 }

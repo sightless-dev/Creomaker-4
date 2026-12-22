@@ -9,9 +9,11 @@ const path = require('node:path');
 const https = require('node:https');
 const http = require('node:http');
 const zlib = require('node:zlib');
+const { plain } = require('./creo-errors.cjs');
 
 const ASSETS_URL = process.env.CREOMAKER_ASSETS_URL || 'https://github.com/sightless-dev/Creomaker-4/releases/download/assets-v1/CreoMaker-assets.zip';
 const EXPECTED_COUNT = 39; // 26 tails + 13 music tracks
+const DAMAGED = 'Набор скачался с ошибкой. Скачайте его ещё раз.';
 
 let activeDownload = null; // { promise, cancel, progress: { status, percent, receivedBytes, totalBytes, message, error } }
 
@@ -56,7 +58,7 @@ function extractZipFile(zipPath, targetDir, onEntry) {
   try {
     const stat = fs.fstatSync(fd);
     const minEocd = 22;
-    if (stat.size < minEocd) throw Error('Повреждённый архив ассетов.');
+    if (stat.size < minEocd) throw Error(DAMAGED);
     const searchStart = Math.max(0, stat.size - 65557);
     const searchBuf = Buffer.alloc(stat.size - searchStart);
     fs.readSync(fd, searchBuf, 0, searchBuf.length, searchStart);
@@ -65,7 +67,7 @@ function extractZipFile(zipPath, targetDir, onEntry) {
     for (let i = searchBuf.length - minEocd; i >= 0; i--) {
       if (searchBuf.readUInt32LE(i) === 0x06054b50) { eocdPos = i; break; }
     }
-    if (eocdPos < 0) throw Error('Не найден каталог ZIP-архива.');
+    if (eocdPos < 0) throw Error(DAMAGED);
 
     const totalEntries = searchBuf.readUInt16LE(eocdPos + 10);
     const cdSize = searchBuf.readUInt32LE(eocdPos + 12);
@@ -78,7 +80,7 @@ function extractZipFile(zipPath, targetDir, onEntry) {
     const buf16k = Buffer.alloc(64 * 1024);
 
     for (let i = 0; i < totalEntries; i++) {
-      if (cdBuf.readUInt32LE(pos) !== 0x02014b50) throw Error('Повреждённая запись каталога ZIP.');
+      if (cdBuf.readUInt32LE(pos) !== 0x02014b50) throw Error(DAMAGED);
       const method = cdBuf.readUInt16LE(pos + 10);
       const expectedCrc = cdBuf.readUInt32LE(pos + 16);
       const compSize = cdBuf.readUInt32LE(pos + 20);
@@ -103,7 +105,7 @@ function extractZipFile(zipPath, targetDir, onEntry) {
       // Read local header to get exact data offset
       const lfh = Buffer.alloc(30);
       fs.readSync(fd, lfh, 0, 30, localOffset);
-      if (lfh.readUInt32LE(0) !== 0x04034b50) throw Error('Повреждён заголовок файла: ' + relPath);
+      if (lfh.readUInt32LE(0) !== 0x04034b50) throw Error(DAMAGED);
       const lfhNameLen = lfh.readUInt16LE(26);
       const lfhExtraLen = lfh.readUInt16LE(28);
       const dataOffset = localOffset + 30 + lfhNameLen + lfhExtraLen;
@@ -123,7 +125,7 @@ function extractZipFile(zipPath, targetDir, onEntry) {
             rPos += chunk;
             rem -= chunk;
           }
-          if ((crc >>> 0) !== expectedCrc) throw Error('CRC32 mismatch for ' + relPath);
+          if ((crc >>> 0) !== expectedCrc) throw Error(DAMAGED);
         } finally {
           fs.closeSync(outFd);
         }
@@ -132,8 +134,8 @@ function extractZipFile(zipPath, targetDir, onEntry) {
         const compBuf = Buffer.alloc(compSize);
         fs.readSync(fd, compBuf, 0, compSize, dataOffset);
         const data = zlib.inflateRawSync(compBuf);
-        if (data.length !== uncompSize) throw Error('Uncompressed size mismatch for ' + relPath);
-        if ((zlib.crc32(data) >>> 0) !== expectedCrc) throw Error('CRC32 mismatch for ' + relPath);
+        if (data.length !== uncompSize) throw Error(DAMAGED);
+        if ((zlib.crc32(data) >>> 0) !== expectedCrc) throw Error(DAMAGED);
         fs.writeFileSync(destFile, data);
       } else {
         throw Error('Неподдерживаемый метод сжатия (' + method + ') для ' + relPath);
@@ -171,7 +173,7 @@ function startDownload(assetRoot, { onProgress, onComplete, onError } = {}) {
     const tmpZip = path.join(assetRoot, '.assets-download-' + process.pid + '.zip');
 
     try {
-      update({ status: 'connecting', message: 'Запрос на скачивание библиотеки…' });
+      update({ status: 'connecting', message: 'Соединение с сервером…' });
 
       await new Promise((resolve, reject) => {
         function get(urlStr, redirects = 5) {
@@ -186,7 +188,7 @@ function startDownload(assetRoot, { onProgress, onComplete, onError } = {}) {
             }
             if (res.statusCode !== 200) {
               res.resume();
-              return reject(Error('Сервер вернул код ' + res.statusCode + ' при скачивании библиотеки.'));
+              return reject(Error('Сервер вернул код ' + res.statusCode + ' при скачивании.'));
             }
 
             const cl = Number(res.headers['content-length']);
@@ -226,17 +228,17 @@ function startDownload(assetRoot, { onProgress, onComplete, onError } = {}) {
 
       if (aborted) throw Error('Загрузка отменена.');
 
-      update({ status: 'extracting', percent: 99, message: 'Распаковка файлов в библиотеку…' });
+      update({ status: 'extracting', percent: 99, message: 'Распаковка файлов…' });
       extractZipFile(tmpZip, assetRoot, (cur, total) => {
         update({ status: 'extracting', percent: 99, message: `Распаковка: ${cur} из ${total} файлов…` });
       });
 
       await fsp.unlink(tmpZip).catch(() => {});
-      update({ status: 'ready', percent: 100, message: 'Библиотека успешно установлена!' });
+      update({ status: 'ready', percent: 100, message: 'Готово' });
       if (typeof onComplete === 'function') await onComplete();
     } catch (err) {
       await fsp.unlink(tmpZip).catch(() => {});
-      update({ status: 'error', error: err.message, message: 'Ошибка: ' + err.message });
+      update({ status: 'error', error: plain(err), message: 'Ошибка: ' + plain(err) });
       if (typeof onError === 'function') onError(err);
       throw err;
     } finally {

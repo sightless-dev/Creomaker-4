@@ -238,3 +238,23 @@ test('job output folder: human-readable name format with date, mode and source',
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('unfinished parts of an export that was cut off are removed at a later start', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'creo-leftover-test-')), beside = path.join(root, 'videos');
+  try {
+    const id = 'Подготовка_clip_2026-12-01_10-00', state = path.join(root, 'data', 'jobs', id), results = path.join(root, 'data', 'results');
+    const old = new Date(Date.now() - 2 * 3600e3), make = async (dir, name, time) => { const full = path.join(dir, name); await fsp.mkdir(full, { recursive: true }); await fsp.writeFile(path.join(full, 'part.mp4'), 'part'); if (time) await fsp.utimes(full, time, time); return full; };
+    const gone = [await make(results, '.creomaker-work-aaaaaa', old), await make(beside, '.creomaker-work-bbbbbb', old)];
+    const kept = [await make(results, '.creomaker-work-cccccc'), await make(beside, 'My videos', old)];
+    await fsp.mkdir(state, { recursive: true });
+    await fsp.writeFile(path.join(state, 'job.json'), JSON.stringify({ id, status: 'running', progress: 0.4, label: '', logs: [], outputs: [], createdAt: old.toISOString(), mode: 'clean', outputDir: path.join(beside, id) }));
+    const api = createCreoAPI(root, { dataDir: path.join(root, 'data'), libraryDir: path.join(root, 'library'), desktop: true });
+    await api.ready;
+    for (let i = 0; i < 200 && gone.some(dir => fs.existsSync(dir)); i++) await new Promise(done => setTimeout(done, 10));
+    assert.deepEqual(gone.map(dir => fs.existsSync(dir)), [false, false]);
+    assert.deepEqual(kept.map(dir => fs.existsSync(path.join(dir, 'part.mp4'))), [true, true], 'a running export and other folders are not touched');
+    api.close();
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});

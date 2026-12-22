@@ -12,6 +12,10 @@
   // older shell keeps the native title bar, so it must not get drag regions or traffic-light padding.
   if (desktop?.isDesktop && desktop.platform) root.classList.add('has-custom-frame');
 
+  // Without a usable graphics card the processor draws the window. Blurring under a running video takes a third of
+  // the frames there, so floating layers become solid.
+  desktop?.drawing?.().then(state => root.classList.toggle('is-solid', state !== 'enabled')).catch(() => {});
+
   document.addEventListener('DOMContentLoaded', () => {
     const app = $('app');
     if (!app) return;
@@ -35,7 +39,7 @@
           lib.open = true;
           if (!libraryPrepared) {
             libraryPrepared = true;
-            for (const d of lib.querySelectorAll('.cm-layers-grid > details')) d.open = true;
+            for (const d of lib.querySelectorAll('.cm-lib-card')) d.open = true;
           }
         }
       }
@@ -44,10 +48,6 @@
     document.addEventListener('click', e => {
       const btn = e.target.closest('[data-app-view], [data-goto-view]');
       if (btn) showView(btn.dataset.appView || btn.dataset.gotoView);
-    });
-    $('rail-output')?.addEventListener('click', () => {
-      if (window.openOutputDir) window.openOutputDir();
-      else $('cm-open-root-btn')?.click();
     });
     $('sb-job')?.addEventListener('click', () => showView('results'));
 
@@ -61,12 +61,19 @@
     /* ---------- Keyboard shortcuts ---------- */
     const visibleButton = (...ids) => ids.map($).find(b => b && !b.hidden && !b.disabled);
     const modalOpen = () => !!document.querySelector('dialog[open]');
+    const writing = () => !!document.activeElement?.matches('textarea,input:not([type=range],[type=checkbox],[type=radio])');
     // One set of commands for keyboard, menu (desktop/main.cjs) and buttons.
     const commands = {
       showView,
       addFiles() { if (modalOpen()) return; showView('edit'); $('cm-add-inputs')?.click(); },
       run() { if (modalOpen()) return; showView('edit'); visibleButton('cm-run', 'cm-queue')?.click(); },
-      playMix() { if (modalOpen()) return; showView('edit'); $('cm-play-mix')?.click(); }
+      playMix() { if (!modalOpen()) window.CreoMaker?.playMix(); },
+      savePreset() { if (modalOpen()) return; showView('edit'); window.CreoMaker?.savePreset(); },
+      montage(name) { if (modalOpen()) return; showView('edit'); window.CreoMaker?.montage(name); },
+      addPaths(paths) { showView('edit'); window.CreoMaker?.addPaths(paths); },
+      // In a text field the same menu items undo typing.
+      undo() { if (writing()) document.execCommand('undo'); else if (!modalOpen()) window.CreoMaker?.undo(); },
+      redo() { if (writing()) document.execCommand('redo'); else if (!modalOpen()) window.CreoMaker?.redo(); }
     };
     window.CreoShell = Object.freeze(commands);
     // On macOS the desktop menu owns ⌘ shortcuts (Electron always registers them there); handling them here
@@ -84,55 +91,56 @@
     });
 
     /* ---------- Drag & drop anywhere ----------
-       Only the media bin used to accept drops; a file dropped on the viewer made the window navigate to the
-       file itself. Now every drop is handled: on the Edit view it goes to the media bin, on a Library card it
-       goes to that list, anywhere else it is simply ignored. */
+       On the Edit view dropped files go to the media bin, on a Library card to its list, anywhere else they are
+       ignored: the window must not navigate to a dropped file. The panel where the files will appear lights up. */
     const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
     const bin = $('cm-drop');
-    let dragDepth = 0;
-    const pickerFor = target => {
-      if (target.closest('#cm-drop')) return null;                     // the bin handles its own drop
-      if (app.dataset.view === 'edit') return 'inputs';
-      if (app.dataset.view === 'library') {
-        const card = target.closest('.cm-layers-grid > details');
-        const list = card?.querySelector('[id$="-list"]')?.id || '';
-        return { 'cm-tails-list': 'tails', 'cm-intros-list': 'intros', 'cm-music-list': 'music', 'cm-tailMusic-list': 'tailMusic' }[list] || false;
-      }
-      return false;
+    const dropPlace = target => {
+      if (modalOpen()) return null;
+      if (app.dataset.view === 'edit') return { kind: 'inputs', panel: bin };
+      const panel = app.dataset.view === 'library' ? target.closest('.cm-lib-card') : null;
+      const kind = { 'cm-tails-list': 'tails', 'cm-intros-list': 'intros', 'cm-music-list': 'music', 'cm-tailMusic-list': 'tailMusic' }[panel?.querySelector('[id$="-list"]')?.id];
+      return kind ? { kind, panel } : null;
     };
-    document.addEventListener('dragenter', e => {
-      if (!hasFiles(e)) return;
-      dragDepth++;
-      if (app.dataset.view === 'edit') bin?.classList.add('drag-over');
-    });
-    document.addEventListener('dragleave', e => {
-      if (!hasFiles(e)) return;
-      dragDepth = Math.max(0, dragDepth - 1);
-      if (!dragDepth) bin?.classList.remove('drag-over');
-    });
+    /** Dropped files; a folder brings everything inside it. Entries are given out only during the event, so they are taken at once. */
+    const droppedFiles = async transfer => {
+      const entries = [...transfer.items].map(item => item.webkitGetAsEntry()).filter(Boolean);
+      if (!entries.some(entry => entry.isDirectory)) return transfer.files;
+      const found = new DataTransfer(), ask = (object, method) => new Promise((resolve, reject) => object[method](resolve, reject));
+      const walk = async entry => {
+        if (entry.isFile) { found.items.add(await ask(entry, 'file')); return; }
+        const reader = entry.createReader();
+        // The content of a folder comes in portions; an empty one is the end.
+        for (let part; (part = await ask(reader, 'readEntries')).length;) for (const child of part) await walk(child).catch(() => {}); // what cannot be read is left out
+      };
+      for (const entry of entries) await walk(entry).catch(() => {});
+      return found.files;
+    };
+    let lit = null;
+    const light = panel => { if (lit === panel) return; lit?.classList.remove('drag-over'); lit = panel; lit?.classList.add('drag-over'); };
     document.addEventListener('dragover', e => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      if (!e.target.closest('#cm-drop')) e.dataTransfer.dropEffect = pickerFor(e.target) ? 'copy' : 'none';
+      const place = dropPlace(e.target);
+      e.dataTransfer.dropEffect = place ? 'copy' : 'none';
+      light(place?.panel || null);
     });
-    document.addEventListener('drop', e => {
+    document.addEventListener('dragleave', e => { if (!e.relatedTarget) light(null); });
+    document.addEventListener('drop', async e => {
       if (!hasFiles(e)) return;
-      dragDepth = 0;
-      bin?.classList.remove('drag-over');
-      const kind = pickerFor(e.target);
-      if (kind === null) return;
       e.preventDefault();
-      const input = kind && $('cm-pick-' + kind);
-      if (!input || !e.dataTransfer.files.length) return;
-      input.files = e.dataTransfer.files;
+      light(null);
+      const input = $('cm-pick-' + dropPlace(e.target)?.kind);
+      if (!input) return;
+      input.files = await droppedFiles(e.dataTransfer);
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    /* ---------- Player: Space plays/pauses right away ---------- */
-    const player = $('cm-player'), playerDialog = $('cm-player-dialog');
-    if (player && playerDialog) {
+    /* ---------- Player: focus sits on the picture, so Space plays/pauses right away ---------- */
+    const playerBox = $('cm-player-box'), playerDialog = $('cm-player-dialog');
+    if (playerBox && playerDialog) {
       new MutationObserver(() => {
-        if (playerDialog.open && !player.hidden) requestAnimationFrame(() => player.focus({ preventScroll: true }));
+        if (playerDialog.open) requestAnimationFrame(() => playerBox.focus({ preventScroll: true }));
       }).observe(playerDialog, { attributes: true, attributeFilter: ['open'] });
     }
 
@@ -168,12 +176,12 @@
     document.querySelectorAll('.rail-btn[data-app-view]').forEach((b, i) => { b.title = b.title.replace(/ · Ctrl\+\d$/, '') + ' · ' + mod + (i + 1); });
 
     /* ---------- Viewer empty state: guide to the bin when files are already loaded ---------- */
-    const emptyTitle = $('cm-empty-title');
+    const emptyTitle = $('cm-empty-title'), emptyPick = $('cm-empty-pick');
     const syncEmpty = () => {
       if (!bin || !emptyTitle) return;
-      emptyTitle.textContent = bin.classList.contains('is-empty')
-        ? 'Добавьте файл для предпросмотра'
-        : 'Выберите файл в панели «Медиа»';
+      const empty = bin.classList.contains('is-empty');
+      emptyTitle.textContent = empty ? 'Перетащите видео' : 'Выберите видео слева';
+      emptyPick.hidden = !empty;
     };
     if (bin) new MutationObserver(syncEmpty).observe(bin, { attributes: true, attributeFilter: ['class'] });
     syncEmpty();

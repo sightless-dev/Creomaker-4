@@ -1,0 +1,269 @@
+/* CreoMaker viewer: the frame with its tools, transport and the montage strip. */
+
+.cm-editor .panel-heading { min-height: 44px; padding: 8px 12px 4px 16px; gap: 6px; }
+.cm-selected-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 12.5px; font-weight: 560; }
+#cm-preview-toggle { display: none; }
+#ed-split[aria-pressed=true], #ed-safe[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+.cm-preview-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+.cm-preview-empty strong { font-size: 15px; font-weight: 620; color: var(--text-2); }
+#cm-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 2px 12px 12px; container: stage / inline-size; }
+.cm-note { padding: 8px 12px; border-radius: 11px; background: var(--glass-2); box-shadow: inset 3px 0 0 var(--warn); color: var(--text-2); font-size: 12px; }
+
+/* ================= Frame ================= */
+.ed-stage {
+  position: relative;
+  flex: 1;
+  min-height: 150px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 40%, #16171d 0%, var(--media) 70%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+.ed-stage.is-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.ed-pane { position: relative; min-width: 0; min-height: 0; container-type: size; display: grid; place-items: center; }
+.ed-stage:not(.is-split) :is(.ed-before, .ed-caption) { display: none; }
+.ed-caption {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(18, 19, 25, 0.7);
+  color: rgba(240, 240, 248, 0.85);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+/* The frame fills the pane as far as its proportions allow. */
+.ed-fit { --ar: 9/16; position: relative; width: min(100cqw, calc(100cqh * var(--ar))); aspect-ratio: var(--ar); }
+.ed-fit canvas, #ed-still { display: block; width: 100%; height: 100%; border-radius: 5px; }
+.ed-before canvas { border-radius: 0; }
+.ed-frame { background: #000; border-radius: 5px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 16px 40px -12px rgba(0, 0, 0, 0.8); touch-action: none; }
+#ed-still { position: absolute; inset: 0; object-fit: contain; background: #000; pointer-events: none; }
+#ed-still[hidden] { display: none; }
+.ed-stage[data-mode=clean][data-tool=frame] .ed-frame { cursor: grab; }
+.ed-stage[data-mode=clean][data-tool=frame] .ed-frame:active { cursor: grabbing; }
+.ed-stage[data-mode=clean][data-tool=blur] .ed-frame { cursor: crosshair; }
+.ed-crop { position: absolute; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.6); outline: 2px solid var(--accent); outline-offset: -1px; cursor: grab; touch-action: none; }
+.ed-crop:active { cursor: grabbing; }
+.ed-before .ed-fit { overflow: hidden; border-radius: 5px; }
+
+.ed-guide { position: absolute; z-index: 3; background: #39d6ff; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.4); pointer-events: none; }
+.ed-guide.is-x { top: 0; bottom: 0; left: 50%; width: 1px; }
+.ed-guide.is-y { left: 0; right: 0; top: 50%; height: 1px; }
+/* What the TikTok interface covers on 1080×1920: 240 px above, 660 below, 120 on the sides, 300 beside the buttons. */
+.ed-safe-zone {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: rgba(255, 64, 96, 0.3);
+  pointer-events: none;
+  clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 11.11% 12.5%, 88.89% 12.5%, 88.89% 43.75%, 72.22% 43.75%, 72.22% 65.63%, 11.11% 65.63%, 11.11% 12.5%);
+}
+.ed-note {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 4;
+  transform: translateX(-50%);
+  max-width: calc(100% - 28px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(18, 19, 25, 0.82);
+  color: #f4f4f7;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Boxes on the frame: blur areas and texts. */
+.ed-overlay { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.ed-zone, .ed-textbox { position: absolute; pointer-events: auto; touch-action: none; cursor: move; border-radius: 4px; }
+.ed-zone { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 0 0 2.5px rgba(0, 0, 0, 0.35); }
+.ed-zone.is-selected, .ed-textbox.is-selected { box-shadow: 0 0 0 2px var(--accent), 0 0 0 3px rgba(0, 0, 0, 0.35); }
+.ed-textbox:hover:not(.is-selected) { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.6); }
+.ed-zone:focus-visible, .ed-textbox:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.ed-handle { position: absolute; width: 11px; height: 11px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--accent), 0 1px 4px rgba(0, 0, 0, 0.5); display: none; }
+.ed-handle::before { content: ""; position: absolute; inset: -8px; }
+:is(.ed-zone, .ed-textbox).is-selected .ed-handle { display: block; }
+.ed-handle.nw { top: -6px; left: -6px; cursor: nwse-resize; }
+.ed-handle.ne { top: -6px; right: -6px; cursor: nesw-resize; }
+.ed-handle.sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.ed-handle.se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+
+/* ================= Tools under the frame ================= */
+.ed-bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 32px; }
+.ed-bar .seg { flex: none; }
+.ed-count { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; }
+.ed-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ed-text-group { flex: 1 1 320px; }
+.ed-slider { display: inline-flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
+.ed-slider .ui-icon { width: 15px; height: 15px; }
+.ed-slider input { width: 120px; }
+.ed-slider output { min-width: 42px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+/* One line in the bar; while typing, the field grows upwards over the frame. */
+.ed-text-field { position: relative; flex: 1 1 120px; min-width: 96px; height: 30px; }
+#ed-text { position: absolute; left: 0; bottom: 0; width: 100%; height: 30px; padding: 5px 10px; resize: none; line-height: 18px; }
+#ed-text:not(:focus) { overflow: hidden; white-space: nowrap; }
+#ed-text:focus { z-index: 6; height: auto; min-height: 30px; max-height: 102px; field-sizing: content; background: var(--glass-solid); }
+.ed-styles > button { padding: 0 7px; }
+.ed-style { font-size: 12px; font-weight: 800; line-height: 18px; }
+.ed-style.is-plain { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+.ed-style.is-outline { color: #fff; -webkit-text-stroke: 3px #111114; paint-order: stroke fill; }
+.ed-style.is-box { padding: 0 4px; border-radius: 4px; background: #fff; color: #111114; }
+.ed-style.is-button { padding: 0 7px; border-radius: 999px; background: #ff3b5c; color: #fff; }
+.ed-colors { display: flex; gap: 5px; flex: none; }
+.ed-color { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 140, 0.5); }
+.ed-color[aria-pressed=true] { box-shadow: inset 0 0 0 1px rgba(127, 127, 140, 0.5), 0 0 0 2px var(--glass-solid), 0 0 0 4px var(--accent); }
+.ed-color.is-white { background: #fff; }
+.ed-color.is-black { background: #111114; }
+.ed-color.is-yellow { background: #ffe14d; }
+.ed-color.is-red { background: #ff3b5c; }
+.ed-color.is-blue { background: #2f7bff; }
+.ed-color.is-green { background: #1fc46b; }
+.ed-size input { width: 64px; }
+.ed-stage[data-tool=text] ~ .ed-bar .ed-tool-name { display: none; }
+
+/* ================= Transport ================= */
+.ed-transport { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.ed-side { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ed-side.is-right { justify-content: flex-end; }
+.ed-main { display: flex; align-items: center; gap: 2px; }
+.cm-play-btn { width: 38px; height: 38px; margin: 0 2px; border-radius: 50%; background: var(--lens); color: var(--text); box-shadow: var(--lens-shadow); }
+:root[data-theme=dark] .cm-play-btn { background: rgba(255, 255, 255, 0.12); }
+.cm-play-btn:hover:not(:disabled), .cm-play-btn.is-playing { background: var(--accent-grad); color: #fff; }
+.cm-play-btn .ui-icon { width: 18px; height: 18px; }
+#cm-position { min-width: 15ch; margin-left: 8px; color: var(--text-2); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ed-tl-zoom { margin-left: 6px; }
+.ed-tl-zoom input { width: 84px; }
+/* A clip that cannot be cut (TikTok) keeps only play, frame steps and position. */
+.ed-stage:not([data-mode=clean]):not([data-mode=unique]) ~ .ed-transport :is([data-cut], #ed-mixer) { display: none; }
+#ed-speed-label { min-width: 2.4ch; font-variant-numeric: tabular-nums; }
+
+/* Popovers of the transport open upwards. */
+.cm-popover { position: relative; }
+/* On the right they start from the edge of the panel, so the picture stays in sight. */
+.ed-side.is-right { position: relative; }
+.ed-side.is-right > .cm-popover { position: static; }
+.cm-popover > summary.chip-button { padding: 0 9px; }
+.cm-popover[open] > summary.chip-button { background: var(--fill-active); color: var(--text); }
+.cm-popover-body {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  width: min(340px, 88cqw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--sheen), var(--glass-modal);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  backdrop-filter: blur(26px) saturate(170%);
+  box-shadow: var(--shadow-pop);
+  animation: pop-in .18s var(--ease);
+}
+.cm-popover.is-left > .cm-popover-body { right: auto; left: 0; }
+.cm-popover-body > strong { font-size: 12.5px; }
+.cm-popover-body input { width: 84px; }
+.cm-trim-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
+.cm-trim-row label { display: grid; gap: 4px; color: var(--muted); font-size: 11.5px; }
+.cm-popover-body .cm-trim-row input { width: 104px; }
+.cm-trim-row .hint { flex-basis: 100%; }
+.cm-edit-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--hairline); }
+.cm-copy-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: var(--fill); }
+.cm-copy-panel strong { font-size: 12.5px; }
+.cm-copy-parts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+
+/* Mixer: the clip's own sound and every track. */
+.cm-mix-panel { display: flex; flex-direction: column; gap: 6px; max-height: min(320px, 44vh); overflow-y: auto; }
+.cm-mix-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 7px 10px 5px;
+  border-radius: 11px;
+  background: var(--fill);
+  font-size: 12.5px;
+}
+.cm-mix-name { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 560; }
+.cm-mix-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-mix-name .ui-icon { width: 15px; height: 15px; color: var(--accent); }
+.cm-mix-remove { width: 20px; height: 20px; margin: -3px 0; color: var(--muted); }
+.cm-mix-remove:hover { color: var(--text); }
+.cm-mix-name .cm-mix-remove .ui-icon { width: 12px; height: 12px; color: inherit; }
+.cm-mix-row output { order: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cm-popover-body .cm-mix-row input { grid-column: 1 / -1; order: 2; width: 100%; }
+.cm-mix-panel > .cm-link-button { align-self: flex-start; }
+.cm-mix-panel > .button-row { padding-top: 4px; }
+
+/* ================= Montage strip ================= */
+.tl {
+  flex: none;
+  position: relative;
+  border-radius: 13px;
+  background: var(--glass-2);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  overflow: hidden;
+  --head: var(--text);
+}
+/* The scrollbar keeps its place, so zooming in does not move the frame above. */
+.tl-scroll { overflow: scroll hidden; touch-action: none; outline: none; }
+.tl-body { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 100%; }
+.tl-ruler { position: relative; height: 22px; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; cursor: ew-resize; }
+.tl-ruler::before { content: ""; position: absolute; left: 12px; width: var(--ticks, 100%); bottom: 0; height: 4px; background: repeating-linear-gradient(90deg, var(--faint) 0 1px, transparent 1px var(--tick, 12px)); opacity: 0.6; }
+.tl-ruler span { position: absolute; top: 1px; bottom: 0; padding-left: 9px; white-space: nowrap; pointer-events: none; }
+.tl-ruler span::before { content: ""; position: absolute; left: 0; bottom: 0; width: 1px; height: 9px; background: var(--faint); }
+.tl-ruler:focus-visible { outline-offset: -2px; border-radius: 13px 13px 0 0; }
+.tl-lane { position: relative; flex: none; }
+.tl-clips { height: 50px; }
+.tl-sounds { height: 20px; }
+.tl-texts { overflow: hidden; }
+.tl-clip { position: absolute; top: 0; height: 50px; border-radius: 9px; overflow: hidden; background: #25262e; cursor: pointer; }
+.tl-clip canvas, .tl-sound canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tl-clip.is-intro, .tl-clip.is-tail { cursor: ew-resize; }
+.tl-clip:is(.is-intro, .is-tail) canvas { opacity: 0.55; }
+.tl-clip.is-locked { cursor: ew-resize; }
+.tl-clip.is-selected { box-shadow: 0 0 0 2px var(--accent); z-index: 1; }
+.tl-clip.is-moving { z-index: 3; opacity: 0.85; cursor: grabbing; box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.6), 0 0 0 2px var(--accent); }
+.tl-clip:focus-visible { outline-offset: -3px; }
+.tl-badge { position: absolute; left: 6px; top: 5px; max-width: calc(100% - 12px); padding: 1px 6px; border-radius: 6px; background: rgba(12, 12, 18, 0.66); color: #fff; font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.tl-badge:empty, .tl-badge[hidden] { display: none; }
+.has-edges .tl-badge { left: 17px; max-width: calc(100% - 34px); }
+.tl-edge { position: absolute; top: 0; bottom: 0; width: 11px; display: none; background: var(--accent); cursor: ew-resize; }
+.tl-edge[data-edge=start] { left: 0; }
+.tl-edge[data-edge=end] { right: 0; }
+.tl-edge::after { content: ""; position: absolute; left: 50%; top: 50%; width: 2px; height: 14px; margin: -7px 0 0 -1px; border-radius: 1px; background: rgba(255, 255, 255, 0.92); }
+.has-edges .tl-edge, .tl-text:is(:hover, .is-selected) .tl-edge { display: block; }
+.tl-edge:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; z-index: 2; }
+.tl-text { position: absolute; height: 20px; padding: 0 9px; border-radius: 6px; overflow: hidden; background: #6b5cff; color: #fff; font-size: 11px; font-weight: 600; line-height: 20px; cursor: grab; }
+.tl-text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.tl-text.is-selected { box-shadow: inset 0 0 0 2px #fff; }
+.tl-text .tl-edge { width: 7px; background: rgba(255, 255, 255, 0.35); }
+.tl-text .tl-edge::after { height: 8px; margin-top: -4px; }
+.tl-sound { position: absolute; top: 0; height: 20px; padding: 0 8px; border: 0; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, #1fb6a6 30%, var(--glass-solid)); color: var(--text); font-size: 10.5px; font-weight: 600; text-align: left; --wave: color-mix(in srgb, #1fb6a6 75%, transparent); }
+.tl-sound span { position: relative; display: inline-block; max-width: 100%; padding: 0 5px; margin-left: -4px; border-radius: 5px; background: color-mix(in srgb, #1fb6a6 30%, var(--glass-solid)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; line-height: 20px; }
+.tl-sound:hover { filter: brightness(1.12); }
+.tl-head { position: absolute; top: 0; bottom: 0; left: 0; width: 0; z-index: 5; pointer-events: none; will-change: transform; }
+.tl-head i { position: absolute; left: -1px; top: 9px; bottom: 0; width: 2px; border-radius: 1px; background: var(--head); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg) 55%, transparent); }
+.tl-head i::before { content: ""; position: absolute; top: -1px; left: -5px; width: 12px; height: 12px; border-radius: 4px 4px 6px 6px; background: var(--head); clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%); }
+.tl-insert { position: absolute; top: -3px; bottom: -3px; width: 4px; z-index: 4; border-radius: 2px; background: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* ================= Narrow viewer ================= */
+@container stage (max-width: 860px) {
+  .ed-size { display: none; }
+}
+@container stage (max-width: 620px) {
+  .ed-wide, .ed-tl-zoom { display: none; }
+  .ed-bar [data-ed-tool][aria-pressed=false] .ed-tool-name { display: none; }
+  .ed-slider input { width: 90px; }
+}
+@container stage (max-width: 430px) {
+  #cm-frame-prev, #cm-frame-next { display: none; }
+  #cm-position { min-width: 0; }
+}

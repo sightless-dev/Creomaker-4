@@ -6,22 +6,22 @@
  const fields=[['gamma','Гамма',.5,1.8,.05],['vignette','Виньетка · %',0,100,5],['colorShift','Разведение RGB · пикс.',0,12,1],['pixelation','Пикселизация · размер блока',0,16,1],['outputFps','FPS · 0 = авто',0,60,1],['textureOpacity','Текстура васи · %',0,40,1],['signalLevel','Уровень звука · %',80,120,1],['signalPitch','Сдвиг спектра · %',0,5,.1],['signalCrop','Композиция · обрезка края %',0,4,.1]];
  const base={...defaults,uniqueNoise:0,hue:0,saturation:1,contrast:1,brightness:0,speed:0,flip:false,jpeg:95,zoom:0,rotate:0,blur:0,pitch:0,crf:28};
  const presets=[
-  {id:'light',label:'Лёгкая уникализация',icon:'Ⅰ',description:'Мягкая цветокоррекция, небольшое зерно и бумажная фактура.',settings:{...base,uniqueNoise:2,hue:1,saturation:1.02,contrast:1.02,zoom:1,textureOpacity:8,vignette:10}},
-  {id:'medium',label:'Средняя уникализация',icon:'Ⅱ',description:'Тёплое тонирование, виньетка, лёгкий поворот и изменение темпа.',settings:{...base,uniqueNoise:4,hue:3,saturation:1.04,contrast:1.05,zoom:2,rotate:.7,speed:1,blur:.3,gamma:1.05,vignette:25,textureOpacity:16,tone:'warm'}},
-  {id:'heavy',label:'Тяжёлая уникализация',icon:'Ⅲ',description:'Холодный цвет, разделение RGB, заметная фактура и 24 кадра/с.',settings:{...base,uniqueNoise:8,hue:6,saturation:1.07,contrast:1.08,zoom:4,rotate:2,speed:3,blur:.8,pitch:4,gamma:.9,vignette:45,colorShift:2,outputFps:24,textureOpacity:25,tone:'cool'}},
-  {id:'hardcore',label:'Максимальная уникализация',icon:'Ⅳ',description:'Экспериментальная стилизация: монохром, крупное зерно, пикселизация, 18 кадров/с. Мелкий текст и голос заметно меняются.',settings:{...base,uniqueNoise:12,hue:8,saturation:1.1,contrast:1.1,zoom:5,rotate:4,speed:5,blur:1.5,pitch:8,gamma:.8,vignette:65,colorShift:5,pixelation:4,outputFps:18,textureOpacity:35,tone:'mono'}}
+  {id:'light',label:'Лёгкая уникализация',short:'Лёгкая',icon:'Ⅰ',description:'Мягкая цветокоррекция, небольшое зерно и бумажная фактура.',settings:{...base,uniqueNoise:2,hue:1,saturation:1.02,contrast:1.02,zoom:1,textureOpacity:8,vignette:10}},
+  {id:'medium',label:'Средняя уникализация',short:'Средняя',icon:'Ⅱ',description:'Тёплое тонирование, виньетка, лёгкий поворот и изменение темпа.',settings:{...base,uniqueNoise:4,hue:3,saturation:1.04,contrast:1.05,zoom:2,rotate:.7,speed:1,blur:.3,gamma:1.05,vignette:25,textureOpacity:16,tone:'warm'}},
+  {id:'heavy',label:'Тяжёлая уникализация',short:'Тяжёлая',icon:'Ⅲ',description:'Холодный цвет, разделение RGB, заметная фактура и 24 кадра/с.',settings:{...base,uniqueNoise:8,hue:6,saturation:1.07,contrast:1.08,zoom:4,rotate:2,speed:3,blur:.8,pitch:4,gamma:.9,vignette:45,colorShift:2,outputFps:24,textureOpacity:25,tone:'cool'}},
+  {id:'hardcore',label:'Максимальная уникализация',short:'Максимальная',icon:'Ⅳ',description:'Экспериментальная стилизация: монохром, крупное зерно, пикселизация, 18 кадров/с. Мелкий текст и голос заметно меняются.',settings:{...base,uniqueNoise:12,hue:8,saturation:1.1,contrast:1.1,zoom:5,rotate:4,speed:5,blur:1.5,pitch:8,gamma:.8,vignette:65,colorShift:5,pixelation:4,outputFps:18,textureOpacity:35,tone:'mono'}}
  ];
 
  /* ---------- Compression profiles (values from HandBrake's built-in presets) ----------
-    Source: github.com/HandBrake/HandBrake, preset/preset_builtin.json, the 720p30 rows, because CreoMaker
-    renders at most 720 px on the short side. Only the encoder settings are reused, no HandBrake code.
+    Source: github.com/HandBrake/HandBrake, preset/preset_builtin.json, the 720p30 rows. The H.264 level is left to
+    the encoder, because the result may be 720p, 1080p or 4K. Only the encoder settings are reused, no HandBrake code.
     'custom' keeps the CRF/preset/bitrate/GPU fields of the inspector. The others always encode on the CPU,
     the same way the HandBrake presets do, so quality does not depend on the user's graphics card. */
  const x265Params='strong-intra-smoothing=0:rect=0:aq-mode=1:rd=4:psy-rd=0.75:psy-rdoq=4.0:rdoq-level=1:rskip=2';
  const compression={
   custom:{label:'Свой',encoder:null},
-  hq:{label:'HQ · x264',detail:'Почти без потерь: x264 CRF 19, slow',encoder:'libx264',source:'HandBrake «HQ 720p30 Surround»',args:['-c:v','libx264','-crf','19','-preset','slow','-profile:v','high','-level:v','3.1']},
-  superhq:{label:'Super HQ · x264',detail:'Визуально без потерь: x264 CRF 17, veryslow, файл крупнее',encoder:'libx264',source:'HandBrake «Super HQ 720p30 Surround»',args:['-c:v','libx264','-crf','17','-preset','veryslow','-profile:v','high','-level:v','3.1','-x264-params','ref=5:bframes=5']},
+  hq:{label:'HQ · x264',detail:'Почти без потерь: x264 CRF 19, slow',encoder:'libx264',source:'HandBrake «HQ 720p30 Surround»',args:['-c:v','libx264','-crf','19','-preset','slow','-profile:v','high']},
+  superhq:{label:'Super HQ · x264',detail:'Визуально без потерь: x264 CRF 17, veryslow, файл крупнее',encoder:'libx264',source:'HandBrake «Super HQ 720p30 Surround»',args:['-c:v','libx264','-crf','17','-preset','veryslow','-profile:v','high','-x264-params','ref=5:bframes=5']},
   hevc:{label:'H.265 · x265',detail:'Файл примерно на треть меньше при том же качестве: x265 CRF 21, slow',encoder:'libx265',source:'HandBrake «H.265 MKV 720p30», 8 бит для совместимости',args:['-c:v','libx265','-crf','21','-preset','slow','-x265-params',x265Params+':log-level=error','-tag:v','hvc1']}
  };
  /* ---------- TikTok: one fast re-encode per video at a fixed bitrate ----------
@@ -42,7 +42,20 @@
 
  /* ---------- Formats and output names (the engine uses the same functions) ---------- */
  const formats={'9:16':[720,1280],'16:9':[1280,720],'1:1':[720,720],'4:5':[720,900],'4:3':[960,720]};
- const imageRe=/\.(png|jpe?g|webp|bmp|tiff)$/i;
+ /* File types the app opens: one list for the server, the pickers and the drop zone. FFmpeg reads all of them; clips the
+    window itself cannot play (cameras' MTS, old WMV…) get a light copy for viewing. */
+ const fileTypes={
+  video:['mp4','mov','m4v','mkv','webm','avi','mts','m2ts','ts','mpg','mpeg','wmv','flv','3gp'],
+  image:['jpg','jpeg','png','webp','bmp','tiff','tif'],
+  audio:['mp3','wav','m4a','aac','ogg','opus','flac','wma','aif','aiff']
+ };
+ const extensionOf=name=>/\.([^.\\/]+)$/.exec(String(name||''))?.[1].toLowerCase()||'';
+ /** Extensions of a library section: clips and photos, tails and intros, music. */
+ const typesFor=kind=>kind==='inputs'?[...fileTypes.video,...fileTypes.image]:kind==='tails'||kind==='intros'?fileTypes.video:fileTypes.audio;
+ /* Names with a dot in front are service files of macOS: «._clip.mp4» is no clip. */
+ const accepts=(kind,name)=>!String(name).startsWith('.')&&typesFor(kind).includes(extensionOf(name));
+ /** Order of the media lists: first the files that come with the library, by name, then the user's in the order they were added. */
+ const byAdded=(a,b)=>(a.at||0)-(b.at||0)||a.name.localeCompare(b.name,'ru',{numeric:true});
  const extOf=name=>{const m=/\.[^.\/]+$/.exec(String(name||''));return m?m[0].toLowerCase():'';};
  function safeBase(name){const n=String(name||''),e=extOf(n);return (e?n.slice(0,-e.length):n).replace(/[^\p{L}\p{N}._-]/gu,'_').slice(0,80)||'media';}
  function safeTag(tag){return String(tag||'').trim().replace(/[^\p{L}\p{N}_-]/gu,'_').replace(/_+/g,'_').replace(/^_|_$/g,'').slice(0,32);}
@@ -51,7 +64,7 @@
   const ext=mode==='unique'&&image?extOf(name):'.mp4',t=safeTag(tag);
   return String(index+1).padStart(3,'0')+'_'+safeBase(name)+(t?'_'+t:'')+'_'+(mode==='clean'?String(target).replace(':','_'):mode==='tiktok'?'tiktok':'u'+target)+ext;
  }
- const isImage=m=>!!(m&&(m.image||m.probe?.image||imageRe.test(m.name||'')));
+ const isImage=m=>!!(m&&(m.image||m.probe?.image||fileTypes.image.includes(extensionOf(m.name))));
 
  /* ---------- Batch dry plan ---------- */
  /** inputs: [{id,name,image?,duration?}] in batch order. Returns exactly what a job with these settings would create. */
@@ -63,7 +76,7 @@
    const image=isImage(m);
    if((clean||tt)&&image){items.push({id:m.id,name:m.name,image,skipped:tt?'Фото: режим TikTok работает только с видео':'Фото: «Подготовка» работает только с видео',outputs:[]});continue;}
    const e=edits[m.id],dur=Number(m.duration)||0;let length=image?0:dur;
-   if(clean&&e&&Number.isFinite(e.start)&&Number.isFinite(e.end))length=Math.max(0,e.end-e.start);
+   if(!tt&&!image&&e&&Number.isFinite(e.start)&&Number.isFinite(e.end))length=e.segments?.length?e.segments.reduce((sum,p)=>sum+Math.max(0,p.end-p.start)/(p.speed||1),0):Math.max(0,e.end-e.start);
    if(clean&&s.tailmix)length+=Number(s.tailSeconds)||0;
    const outputs=targets.map(target=>{const n=outputName({index,name:m.name,target,mode,image,tag:s.nameTag});if(names.has(n))duplicates.push(n);names.add(n);return n;});
    seconds+=length*outputs.length;items.push({id:m.id,name:m.name,image,outputs,length});index++;
@@ -89,19 +102,25 @@
   const end=Number(value);
   return end>duration&&(end===Math.round(duration)||end===Math.round(duration*100)/100)?duration:value;
  }
- function copyEdit(from,duration,{trim=true,zones=true}={},target){
+ /** Copies the chosen parts of one edit: the cut (with every piece and its speed), blur zones, framing, text. */
+ function copyEdit(from,duration,{trim=true,zones=true,frame=false,texts=false}={},target){
   const round2=n=>Math.round((Number(n)||0)*100)/100;
   const d=Number(duration)||0,out=target?{...target,zones:(target.zones||[]).map(z=>({...z}))}:{start:0,end:d,strength:18,zones:[],time:0};
-  if(trim&&from){let start=Math.max(0,round2(from.start)),end=Math.min(d,Number.isFinite(Number(from.end))?Number(from.end):d);if(end-start<Math.min(d,.05)-1e-9){start=0;end=d;}out.start=start;out.end=end;out.time=Math.min(d,round2(Math.max(out.time||0,0)));}
-  if(zones&&from){out.zones=(from.zones||[]).slice(0,20).map(z=>({x:z.x,y:z.y,w:z.w,h:z.h}));out.strength=from.strength??18;}
+  if(trim&&from){let start=Math.max(0,round2(from.start)),end=Math.min(d,Number.isFinite(Number(from.end))?Number(from.end):d);if(end-start<Math.min(d,.05)-1e-9){start=0;end=d;}out.start=start;out.end=end;out.time=Math.min(d,round2(Math.max(out.time||0,0)));
+   // Pieces beyond the end of a shorter clip are dropped; if none is left, the plain range above stays.
+   const parts=(from.segments||[]).map(p=>({start:p.start,end:Math.min(d,p.end),speed:p.speed||1})).filter(p=>p.end-p.start>=.05);
+   if(parts.length){out.segments=parts;out.start=Math.min(...parts.map(p=>p.start));out.end=Math.max(...parts.map(p=>p.end));}else delete out.segments;}
+  if(zones&&from){out.zones=(from.zones||[]).slice(0,20).map(z=>({x:z.x,y:z.y,w:z.w,h:z.h}));out.strength=from.strength??18;if(from.zoneSpace)out.zoneSpace=from.zoneSpace;else delete out.zoneSpace;}
+  if(frame&&from){if(from.frame)out.frame={...from.frame};else delete out.frame;}
+  if(texts&&from)out.texts=(from.texts||[]).map(t=>({...t}));
   return out;
  }
 
  /* ---------- Named user presets ---------- */
  // Content-specific metadata texts and the preview-only format are deliberately not part of a processing preset.
- const settingKeys=['mode','tiktokBitrate','tiktokSize','compression','acceleration','country','metadata','formats','scale','crf','preset','threads','noise','bitrateEnabled','bitrate','tailmix','intro','introSeconds','musicMix','musicNormalize','tailNoMusic','videoVolume','tailSeconds','fade','copies','uniqueNoise','hue','saturation','contrast','brightness','speed','flip','jpeg','zoom','rotate','blur','pitch','nameTag',...Object.keys(defaults)];
- const enums={mode:['clean','unique','tiktok'],tiktokSize:Object.keys(tiktok.sizes),compression:Object.keys(compression),acceleration:['auto','cpu','amd','nvidia','intel','apple'],scale:['crop','letterbox','stretch'],preset:['ultrafast','superfast','veryfast','faster','fast','medium','slow'],tone:Object.keys(tones)};
- const bools=new Set(['metadata','noise','bitrateEnabled','tailmix','intro','musicMix','musicNormalize','tailNoMusic','flip','verifyResults','signalChange']),texts={country:2,nameTag:32};
+ const settingKeys=['mode','tiktokBitrate','tiktokSize','compression','acceleration','country','metadata','formats','scale','resolution','quality','crf','preset','threads','noise','bitrateEnabled','bitrate','tailmix','intro','introSeconds','musicMix','musicNormalize','tailNoMusic','videoVolume','tailSeconds','fade','copies','uniqueNoise','hue','saturation','contrast','brightness','speed','flip','jpeg','zoom','rotate','blur','pitch','nameTag',...Object.keys(defaults)];
+ const enums={mode:['clean','unique','tiktok'],tiktokSize:Object.keys(tiktok.sizes),compression:Object.keys(compression),acceleration:['auto','cpu','amd','nvidia','intel','apple'],scale:['crop','letterbox','blur','stretch'],resolution:[720,1080,2160],preset:['ultrafast','superfast','veryfast','faster','fast','medium','slow'],tone:Object.keys(tones)};
+ const bools=new Set(['metadata','noise','quality','bitrateEnabled','tailmix','intro','musicMix','musicNormalize','tailNoMusic','flip','verifyResults','signalChange']),texts={country:2,nameTag:32};
  const idRe=/^[a-zA-Z0-9_-]{1,100}$/;
  function presetSettings(s){const out={};for(const k of settingKeys)if(s&&Object.hasOwn(s,k))out[k]=k==='formats'?[...s[k]]:s[k];return out;}
  function cleanName(name){const n=String(name??'').replace(/[\x00-\x1f]/g,'').replace(/\s+/g,' ').trim();if(!n)throw Error('Введите название пресета.');if(n.length>60)throw Error('Название пресета — до 60 символов.');return n;}
@@ -141,8 +160,21 @@
  function matchUserPreset(settings,list){return (list||[]).find(p=>Object.entries(p.settings).every(([k,v])=>same(settings?.[k],v)));}
 
  /* ---------- Bounded undo history of serialisable snapshots ---------- */
- function createHistory(limit=50){const stack=[];return {push(label,state){stack.push({label,state:JSON.stringify(state)});if(stack.length>limit)stack.shift();},pop(){const e=stack.pop();return e?{label:e.label,state:JSON.parse(e.state)}:null;},peek(){return stack.at(-1)?.label||'';},clear(){stack.length=0;},get size(){return stack.length;}};}
+ /** Undo and redo. States are kept as text, so later changes of the workspace never reach into the past. */
+ function createHistory(limit=50){
+  const past=[],future=[],pack=(label,state)=>({label,state:JSON.stringify(state)}),open=e=>({label:e.label,state:JSON.parse(e.state)});
+  return {
+   /** Remembers the state before a change; whatever was undone earlier can no longer be redone. */
+   push(label,state){past.push(pack(label,state));if(past.length>limit)past.shift();future.length=0;},
+   /** Steps back. With the current state in `now` the step can be redone. */
+   pop(now){const e=past.pop();if(!e)return null;if(now!==undefined)future.push(pack(e.label,now));return open(e);},
+   redo(now){const e=future.pop();if(!e)return null;past.push(pack(e.label,now));return open(e);},
+   peek:()=>past.at(-1)?.label||'',peekRedo:()=>future.at(-1)?.label||'',
+   clear(){past.length=future.length=0;},
+   get size(){return past.length;},get redoSize(){return future.length;}
+  };
+ }
 
- return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
+ return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,fileTypes,typesFor,accepts,byAdded,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
 });
 

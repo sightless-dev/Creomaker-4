@@ -21,6 +21,8 @@ on:
 permissions:
   contents: write
 
+# A newer push replaces the running build. Jobs below use !cancelled(), not always():
+# with always() a replaced build kept its place in the queue for another ten minutes.
 concurrency:
   group: desktop-build-${{ github.ref }}
   cancel-in-progress: true
@@ -42,7 +44,7 @@ jobs:
 
   mac:
     needs: release
-    if: ${{ always() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -129,7 +131,7 @@ jobs:
   # (Electron 37 supports macOS 11 Big Sur and newer; older runners are no longer available).
   mac-compat:
     needs: mac
-    if: ${{ always() && needs.mac.result != 'cancelled' }}
+    if: ${{ !cancelled() && needs.mac.result != 'cancelled' }}
     strategy:
       fail-fast: false
       matrix:
@@ -180,7 +182,7 @@ jobs:
 
   windows:
     needs: release
-    if: ${{ always() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
@@ -203,6 +205,14 @@ jobs:
 
       - name: Prepare bundle (lightweight, on-demand assets)
         run: node scripts/prepare-bundle.cjs --platform win --arch x64 --assets none
+
+      # Windows locks open files and has its own paths: the tests that touch files run here too, with the bundled FFmpeg.
+      - name: File tests on Windows
+        working-directory: .
+        run: |
+          New-Item -ItemType Directory -Force tools | Out-Null
+          Copy-Item desktop/bundle/bin/*.exe tools/
+          node --test tests/linked-files.test.cjs tests/creo-studio.test.cjs tests/output-dir.test.cjs tests/user-library.test.cjs tests/creo-workflow.test.cjs tests/creo-errors.test.cjs tests/desktop-files.test.cjs
 
       - name: Startup test (splash still loading when the server is ready)
         run: node scripts/test-startup.cjs

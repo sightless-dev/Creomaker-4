@@ -18,3 +18,13 @@ test('Actual FFmpeg: all four visual profiles, texture preview, images and audio
  // Texture must change real output pixels, not just the settings or file tags.
  const seed=[.5,.5,.5];await engine.preview(picture,{...s,textureOpacity:0},{},path.join(folder,'no-texture.jpg'),0,undefined,seed);await engine.preview(picture,s,{},path.join(folder,'texture.jpg'),0,undefined,seed);assert.notDeepEqual(await fs.readFile(path.join(folder,'no-texture.jpg')),await fs.readFile(path.join(folder,'texture.jpg')));
 });
+test('History steps back and forward, and a new change drops what was undone',()=>{
+ const h=P.createHistory(3);let now={v:1};const change=(label,v)=>{h.push(label,now);now={v};};
+ change('a',2);change('b',3);assert.deepEqual([h.peek(),h.size,h.redoSize],['b',2,0]);
+ let step=h.pop(now);assert.deepEqual(step,{label:'b',state:{v:2}});now=step.state;assert.equal(h.peekRedo(),'b');
+ step=h.redo(now);assert.deepEqual(step,{label:'b',state:{v:3}});now=step.state;assert.deepEqual([h.size,h.redoSize],[2,0]);
+ now=h.pop(now).state;change('c',9);assert.equal(h.redo(now),null);assert.equal(h.peek(),'c');
+ change('d',10);change('e',11);assert.equal(h.size,3,'only the last steps are kept');
+ now.v=0;assert.equal(h.pop(now).state.v,10,'a stored step does not change with the live object');
+ h.clear();assert.equal(h.pop(),null);assert.equal(h.redo(now),null);
+});

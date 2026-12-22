@@ -12,8 +12,16 @@ async function entries(folder) {
   }
 }
 
-async function bundledLibrary(root) {
-  const groups = [['music', 'music', audioExts], ['Tails', 'tails', videoExts], ['Intros', 'intros', videoExts], ['tail_music', 'tailMusic', audioExts]];
+const bundledGroups = [['music', 'music', audioExts], ['Tails', 'tails', videoExts], ['Intros', 'intros', videoExts], ['tail_music', 'tailMusic', audioExts]];
+// The user's own library folder: one visible place with one subfolder per group.
+const userGroups = [['Хвосты', 'tails', videoExts], ['Вставки', 'intros', videoExts], ['Музыка', 'music', audioExts], ['Музыка для хвостов', 'tailMusic', audioExts]];
+const userFolderFor = kind => userGroups.find(group => group[1] === kind)?.[0] || '';
+
+async function ensureUserLibrary(root) {
+  await Promise.all(userGroups.map(([name]) => fs.mkdir(path.join(root, name), { recursive: true })));
+}
+
+async function bundledLibrary(root, { groups = bundledGroups, prefix = 'assets/' } = {}) {
   const directories = (await entries(root)).filter(entry => entry.isDirectory());
   const media = new Map();
   async function walk(folder, kind, extensions, source) {
@@ -34,9 +42,9 @@ async function bundledLibrary(root) {
   for (const [name, kind, extensions] of groups) {
     const directory = directories.find(entry => entry.name === name)
       || directories.find(entry => entry.name.toLowerCase() === name.toLowerCase());
-    if (directory) await walk(path.join(root, directory.name), kind, extensions, 'assets/' + directory.name);
+    if (directory) await walk(path.join(root, directory.name), kind, extensions, prefix + directory.name);
   }
   return media;
 }
 
-module.exports = { bundledLibrary };
+module.exports = { bundledLibrary, ensureUserLibrary, userGroups, userFolderFor };

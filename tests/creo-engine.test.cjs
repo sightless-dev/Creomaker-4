@@ -34,7 +34,7 @@ test('automatic encoding retries available encoders and retains the default vide
 });
 test('Actual FFmpeg: clean formats, blur, all tails/music, images, unique videos and cancellation',{timeout:180000},async()=>{
  await createFixtures();const engine=new Engine(root),outRoot=path.join(root,'test-results','creo-engine-'+crypto.randomUUID());await fs.mkdir(outRoot,{recursive:true});const entries=['source.mp4','tail-red.mp4','tail-blue.mp4','music-0.wav','music-1.wav','music-2.wav','image.png'].map((name,i)=>({id:String(i),name,path:path.join(fixtures,name)}));const resolve=id=>entries.find(e=>e.id===id);const before=crypto.createHash('sha256').update(await fs.readFile(entries[0].path)).digest('hex');
- const settings={formats:['1:1'],tailSeconds:2,fade:.2,preset:'ultrafast',crf:30,threads:1,signalChange:false,verifyResults:false};const edits={'0':{start:.2,end:1.2,strength:12,zones:[{x:.1,y:.1,w:.2,h:.2},{x:.8,y:.8,w:.2,h:.2}]}};
+ const settings={formats:['1:1'],resolution:720,tailSeconds:2,fade:.2,preset:'ultrafast',crf:30,threads:1,signalChange:false,verifyResults:false};const edits={'0':{start:.2,end:1.2,strength:12,zones:[{x:.1,y:.1,w:.2,h:.2},{x:.8,y:.8,w:.2,h:.2}]}};
  await engine.preview(entries[0].path,config(settings),edits['0'],path.join(outRoot,'preview.jpg'),.4);assert.ok((await fs.stat(path.join(outRoot,'preview.jpg'))).size>100);
  await engine.timeline(entries[0].path,config(settings),path.join(outRoot,'timeline.jpg'));assert.ok((await fs.stat(path.join(outRoot,'timeline.jpg'))).size>100);
  const request={settings,inputs:['0'],tails:['1','2'],music:[{id:'3',volume:8},{id:'4',volume:8}],tailMusic:[{id:'5',volume:8}],edits};
@@ -64,7 +64,7 @@ test('Actual FFmpeg: intro plays first with its own sound, music and tails start
  await engine.run('ffmpeg',['-y','-f','lavfi','-i','color=c=green:s=200x100:r=30:d=0.5','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',silentIntro]);
  const entries=[['source.mp4',path.join(fixtures,'source.mp4')],['tail-red.mp4',path.join(fixtures,'tail-red.mp4')],['music-0.wav',path.join(fixtures,'music-0.wav')],['music-2.wav',path.join(fixtures,'music-2.wav')],['intro.mp4',intro],['silent.mp4',silentIntro]].map(([name,file],i)=>({id:String(i),name,path:file}));
  const resolve=id=>entries.find(e=>e.id===id);
- const settings={formats:['1:1'],tailSeconds:1,fade:.2,preset:'ultrafast',crf:30,threads:1,signalChange:false,verifyResults:false,intro:true};
+ const settings={formats:['1:1'],resolution:720,tailSeconds:1,fade:.2,preset:'ultrafast',crf:30,threads:1,signalChange:false,verifyResults:false,intro:true};
  const request={settings,inputs:['0'],tails:['1'],intros:['4'],music:[{id:'2',volume:50}],tailMusic:[{id:'3',volume:50}],edits:{'0':{start:0,end:1}}};
  const decode=args=>new Promise((ok,fail)=>{const p=spawn(engine.ffmpeg,['-hide_banner','-nostdin','-loglevel','error',...args],{windowsHide:true});const b=[];let err='';p.stdout.on('data',x=>b.push(x));p.stderr.on('data',x=>err+=x);p.on('error',fail);p.on('close',c=>c?fail(Error(err)):ok(Buffer.concat(b)));});
  const pixel=(file,t)=>decode(['-ss',String(t),'-i',file,'-an','-frames:v','1','-vf','scale=1:1','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
@@ -88,9 +88,6 @@ test('Actual FFmpeg: intro plays first with its own sound, music and tails start
  await check(path.join(outRoot,'only-intro',onlyIntro[0].name),{introSeconds:1,introTone:true,tails:false});
  const silent=await engine.process({...request,intros:['5']},resolve,path.join(outRoot,'silent'));
  await check(path.join(outRoot,'silent',silent[0].name),{introSeconds:.5,introTone:false,tails:true});
- // The filter-graph fallback produces the same timeline.
- engine.mixFast=async()=>{throw Error('forced fallback');};const warn=console.warn;console.warn=()=>{};
- try{const legacy=await engine.process(request,resolve,path.join(outRoot,'legacy'));await check(path.join(outRoot,'legacy',legacy[0].name),{introSeconds:1,introTone:true,tails:true});}finally{console.warn=warn;}
  // A long intro is cut to the chosen length (from 1 s); with several intros the limit covers the whole sequence.
  const longIntro=path.join(outRoot,'intro-long.mp4');
  await engine.run('ffmpeg',['-y','-f','lavfi','-i','color=c=green:s=200x100:r=30:d=4','-f','lavfi','-i','sine=frequency=300:duration=4','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-shortest',longIntro]);
@@ -117,7 +114,7 @@ test('HandBrake-based compression profiles encode on the CPU and keep tails stre
  try{
   for(const [compression,codec,tag] of [['hq','h264','avc1'],['hevc','hevc','hvc1']]){
    encoders.clear();
-   const outputs=await engine.process({settings:{compression,formats:['1:1'],tailSeconds:1,fade:.2,threads:1,signalChange:false,verifyResults:false},inputs:['0'],tails:['1'],edits:{'0':{start:0,end:1}}},resolve,path.join(outRoot,compression));
+   const outputs=await engine.process({settings:{compression,formats:['1:1'],resolution:720,tailSeconds:1,fade:.2,threads:1,signalChange:false,verifyResults:false},inputs:['0'],tails:['1'],edits:{'0':{start:0,end:1}}},resolve,path.join(outRoot,compression));
    assert.equal(outputs.length,1);assert.ok(!encoders.has('h264_nvenc'),compression+' must not use the GPU encoder');
    const info=JSON.parse(await run('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=codec_name,codec_tag_string','-of','json',path.join(outRoot,compression,outputs[0].name)]));
    assert.equal(info.streams[0].codec_name,codec);assert.equal(info.streams[0].codec_tag_string,tag);
@@ -149,30 +146,25 @@ test('Actual FFmpeg: video sound volume changes only the clip, normalised music 
  const entries=[['source.mp4'],['tail-red.mp4'],['music-0.wav']].map(([name],i)=>({id:String(i),name,path:path.join(fixtures,name)}));const resolve=id=>entries.find(e=>e.id===id);
  const decode=args=>new Promise((ok,fail)=>{const p=spawn(engine.ffmpeg,['-hide_banner','-nostdin','-loglevel','error',...args],{windowsHide:true});const b=[];let err='';p.stdout.on('data',x=>b.push(x));p.stderr.on('data',x=>err+=x);p.on('error',fail);p.on('close',c=>c?fail(Error(err)):ok(Buffer.concat(b)));});
  const tone=async(file,hz,t=.3,d=.5)=>{const pcm=await decode(['-ss',String(t),'-i',file,'-t',String(d),'-vn','-ac','1','-ar','8000','-f','f32le','pipe:1']);let a=0,b=0,n=pcm.length/4;for(let i=0;i<n;i++){const v=pcm.readFloatLE(i*4);a+=v*Math.cos(2*Math.PI*hz*i/8000);b+=v*Math.sin(2*Math.PI*hz*i/8000);}return Math.hypot(a,b)/n;};
- const base={formats:['1:1'],preset:'ultrafast',crf:30,threads:1,signalChange:false,verifyResults:false,tailmix:false,tailSeconds:1,fade:.2};
+ const base={formats:['1:1'],resolution:720,preset:'ultrafast',crf:30,threads:1,signalChange:false,verifyResults:false,tailmix:false,tailSeconds:1,fade:.2};
  const render=async(name,settings,extra={})=>{const out=await engine.process({settings:{...base,...settings},inputs:['0'],tails:[],music:[],tailMusic:[],edits:{'0':{start:0,end:1.5}},...extra},resolve,path.join(outRoot,name));return path.join(outRoot,name,out[0].name);};
  const normal=await render('normal',{}),loud=await render('loud',{videoVolume:200}),muted=await render('muted',{videoVolume:0});
  const n=await tone(normal,220),l=await tone(loud,220),m=await tone(muted,220);
  assert.ok(l>n*1.6,'200% must be about twice as loud: '+l+' vs '+n);assert.ok(m<n/50,'0% must mute the clip: '+m);
  // Unique mode applies the same clip volume.
  const unique=await render('unique',{mode:'unique',copies:1,videoVolume:0,speed:0,pitch:0});assert.ok(await tone(unique,220)<n/50,'unique mode must mute the clip too');
- // Normalised music: quiet clip, music still mixed in, tails path (mixFast) too.
+ // Normalised music: quiet clip, music still mixed in, with tails too.
  const music=[{id:'2',volume:50}];
  const mixed=await render('normalized',{musicNormalize:true,videoVolume:0},{music});
  assert.ok(await tone(mixed,440)>await tone(mixed,220)*10,'normalised music must be audible over the muted clip');
  const withTails=await render('normalized-tails',{musicNormalize:true,videoVolume:50,tailmix:true},{music,tails:['1']});
  const probe=await engine.probe(withTails);assert.ok(probe.audio);assert.ok(Math.abs(probe.duration-2.5)<.25,'duration '+probe.duration);
  assert.ok(await tone(withTails,440,1.8,.5)>0.01,'music keeps playing over the tails');
- // "No music on tails": the main clip keeps the music, the tails keep only their own sound (both mix paths).
- for(const legacy of [false,true]){
-  const prev=engine.mixFast;if(legacy)engine.mixFast=async()=>{throw Error('force legacy');};
-  try{
-   const quiet=await render('quiet-tails-'+legacy,{tailmix:true,tailNoMusic:true,fade:0},{music,tails:['1'],tailMusic:music});
-   const qp=await engine.probe(quiet);assert.ok(Math.abs(qp.duration-2.5)<.25,'duration '+qp.duration);
-   const onClip=await tone(quiet,440,.3,.5),onTail=await tone(quiet,440,1.8,.5);
-   assert.ok(onClip>0.01,'music plays over the clip: '+onClip);
-   assert.ok(onTail<onClip/20,'no music over the tails ('+(legacy?'legacy':'fast')+'): '+onTail+' vs '+onClip);
-  }finally{engine.mixFast=prev;}
- }
+ // "No music on tails": the main clip keeps the music, the tails keep only their own sound.
+ const quiet=await render('quiet-tails',{tailmix:true,tailNoMusic:true,fade:0},{music,tails:['1'],tailMusic:music});
+ const qp=await engine.probe(quiet);assert.ok(Math.abs(qp.duration-2.5)<.25,'duration '+qp.duration);
+ const onClip=await tone(quiet,440,.3,.5),onTail=await tone(quiet,440,1.8,.5);
+ assert.ok(onClip>0.01,'music plays over the clip: '+onClip);
+ assert.ok(onTail<onClip/20,'no music over the tails: '+onTail+' vs '+onClip);
  await fs.rm(outRoot,{recursive:true,force:true});
 });

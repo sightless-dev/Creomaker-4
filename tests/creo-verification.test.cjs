@@ -41,7 +41,7 @@ test('Real FFmpeg verifies variants, tails, identical files, silence and cancell
   await engine.run('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=black:size=160x120:rate=30:duration=0.5', '-c:v', 'libx264', '-preset', 'ultrafast', '-an', silent]);
   const media = [source, tail, silent].map((file, index) => ({ id: String(index), name: path.basename(file), path: file }));
   const resolve = id => media.find(item => item.id === id);
-  const base = { acceleration: 'cpu', preset: 'ultrafast', threads: 1, copies: 1, pitch: 0, speed: 0, formats: ['1:1'] };
+  const base = { acceleration: 'cpu', preset: 'ultrafast', threads: 1, copies: 1, pitch: 0, speed: 0, formats: ['1:1'], resolution: 720 };
   const request = { inputs: ['0'], tails: ['1'], music: [], tailMusic: [], edits: {} };
   const reportDir = path.join(dir,'reports');
   const variants = await engine.process({ ...request, settings: { ...base, mode: 'unique' } }, resolve, path.join(dir, 'variants'), {reportDir});
@@ -60,7 +60,9 @@ test('Real FFmpeg verifies variants, tails, identical files, silence and cancell
   assert.equal('tags' in report.source, false, 'Reports hold tag hashes/keys, not private tag values');
   const tails = await engine.process({ ...request, settings: { ...base, mode: 'clean', tailSeconds: 1, fade: .1 } }, resolve, path.join(dir, 'tails'));
   assert.equal(tails[0].verification.checks.find(item => item.id === 'tails').state, 'changed');
-  assert.equal(tails[0].verification.checks.find(item => item.id === 'fps').state, 'changed');
+  // «Подготовка» keeps the source's own frame rate: 30 → 25 dropped every sixth frame and made motion jerky.
+  assert.equal(tails[0].verification.checks.find(item => item.id === 'fps').state, 'na');
+  assert.equal((await engine.probe(path.join(dir, 'tails', tails[0].name))).frameRate, 30);
   assert.equal(tails[0].verification.checks.find(item => item.id === 'composition').state, 'changed');
   const cleanAudioOnly = await engine.process({ inputs: ['2'], tails: [], music: [{ id: '0', volume: 80 }], tailMusic: [], edits: {}, settings: { ...base, mode: 'clean', tailmix: false, musicMix: true, tailSeconds: 5 } }, resolve, path.join(dir, 'clean-audio-only'));
   assert.ok(Math.abs(cleanAudioOnly[0].duration - 0.5) < 0.15, 'Clean3 audio-only does not append tailSeconds');
