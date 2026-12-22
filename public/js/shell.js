@@ -91,47 +91,48 @@
     });
 
     /* ---------- Drag & drop anywhere ----------
-       Only the media bin used to accept drops; a file dropped on the viewer made the window navigate to the
-       file itself. Now every drop is handled: on the Edit view it goes to the media bin, on a Library card it
-       goes to that list, anywhere else it is simply ignored. */
+       On the Edit view dropped files go to the media bin, on a Library card to its list, anywhere else they are
+       ignored: the window must not navigate to a dropped file. The panel where the files will appear lights up. */
     const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
     const bin = $('cm-drop');
-    let dragDepth = 0;
-    const pickerFor = target => {
-      if (target.closest('#cm-drop')) return null;                     // the bin handles its own drop
-      if (app.dataset.view === 'edit') return 'inputs';
-      if (app.dataset.view === 'library') {
-        const card = target.closest('.cm-lib-card');
-        const list = card?.querySelector('[id$="-list"]')?.id || '';
-        return { 'cm-tails-list': 'tails', 'cm-intros-list': 'intros', 'cm-music-list': 'music', 'cm-tailMusic-list': 'tailMusic' }[list] || false;
-      }
-      return false;
+    const dropPlace = target => {
+      if (modalOpen()) return null;
+      if (app.dataset.view === 'edit') return { kind: 'inputs', panel: bin };
+      const panel = app.dataset.view === 'library' ? target.closest('.cm-lib-card') : null;
+      const kind = { 'cm-tails-list': 'tails', 'cm-intros-list': 'intros', 'cm-music-list': 'music', 'cm-tailMusic-list': 'tailMusic' }[panel?.querySelector('[id$="-list"]')?.id];
+      return kind ? { kind, panel } : null;
     };
-    document.addEventListener('dragenter', e => {
-      if (!hasFiles(e)) return;
-      dragDepth++;
-      if (app.dataset.view === 'edit') bin?.classList.add('drag-over');
-    });
-    document.addEventListener('dragleave', e => {
-      if (!hasFiles(e)) return;
-      dragDepth = Math.max(0, dragDepth - 1);
-      if (!dragDepth) bin?.classList.remove('drag-over');
-    });
+    /** Dropped files; a folder brings everything inside it. Entries are given out only during the event, so they are taken at once. */
+    const droppedFiles = async transfer => {
+      const entries = [...transfer.items].map(item => item.webkitGetAsEntry()).filter(Boolean);
+      if (!entries.some(entry => entry.isDirectory)) return transfer.files;
+      const found = new DataTransfer(), ask = (object, method) => new Promise((resolve, reject) => object[method](resolve, reject));
+      const walk = async entry => {
+        if (entry.isFile) { found.items.add(await ask(entry, 'file')); return; }
+        const reader = entry.createReader();
+        // The content of a folder comes in portions; an empty one is the end.
+        for (let part; (part = await ask(reader, 'readEntries')).length;) for (const child of part) await walk(child).catch(() => {}); // what cannot be read is left out
+      };
+      for (const entry of entries) await walk(entry).catch(() => {});
+      return found.files;
+    };
+    let lit = null;
+    const light = panel => { if (lit === panel) return; lit?.classList.remove('drag-over'); lit = panel; lit?.classList.add('drag-over'); };
     document.addEventListener('dragover', e => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      if (!e.target.closest('#cm-drop')) e.dataTransfer.dropEffect = pickerFor(e.target) ? 'copy' : 'none';
+      const place = dropPlace(e.target);
+      e.dataTransfer.dropEffect = place ? 'copy' : 'none';
+      light(place?.panel || null);
     });
-    document.addEventListener('drop', e => {
+    document.addEventListener('dragleave', e => { if (!e.relatedTarget) light(null); });
+    document.addEventListener('drop', async e => {
       if (!hasFiles(e)) return;
-      dragDepth = 0;
-      bin?.classList.remove('drag-over');
-      const kind = pickerFor(e.target);
-      if (kind === null) return;
       e.preventDefault();
-      const input = kind && $('cm-pick-' + kind);
-      if (!input || !e.dataTransfer.files.length) return;
-      input.files = e.dataTransfer.files;
+      light(null);
+      const input = $('cm-pick-' + dropPlace(e.target)?.kind);
+      if (!input) return;
+      input.files = await droppedFiles(e.dataTransfer);
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
@@ -175,12 +176,12 @@
     document.querySelectorAll('.rail-btn[data-app-view]').forEach((b, i) => { b.title = b.title.replace(/ · Ctrl\+\d$/, '') + ' · ' + mod + (i + 1); });
 
     /* ---------- Viewer empty state: guide to the bin when files are already loaded ---------- */
-    const emptyTitle = $('cm-empty-title');
+    const emptyTitle = $('cm-empty-title'), emptyPick = $('cm-empty-pick');
     const syncEmpty = () => {
       if (!bin || !emptyTitle) return;
-      emptyTitle.textContent = bin.classList.contains('is-empty')
-        ? 'Добавьте видео'
-        : 'Выберите видео слева';
+      const empty = bin.classList.contains('is-empty');
+      emptyTitle.textContent = empty ? 'Перетащите видео' : 'Выберите видео слева';
+      emptyPick.hidden = !empty;
     };
     if (bin) new MutationObserver(syncEmpty).observe(bin, { attributes: true, attributeFilter: ['class'] });
     syncEmpty();

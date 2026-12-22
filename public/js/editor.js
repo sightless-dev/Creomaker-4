@@ -62,7 +62,7 @@
     /** Brings everything in line with the workspace after any change of settings, layers or the edit. */
     refresh({ time } = {}) {
       const { media } = this, stage = $('ed-stage');
-      if (!media?.probe) { $('ed-split').hidden = true; this.player.stop(); this.view.update({ plan: T.build(), texts: [], sounds: [], editable: false, clip: null }); return; }
+      if (!media?.probe) { $('ed-formats').hidden = $('ed-split').hidden = true; this.player.stop(); this.view.update({ plan: T.build(), texts: [], sounds: [], editable: false, clip: null }); return; }
       const photoOnly = this.image && this.mode !== 'unique';
       stage.dataset.mode = photoOnly ? 'photo' : this.mode;
       stage.classList.toggle('is-split', this.split);
@@ -619,11 +619,11 @@
     }
     openMixer() { $('ed-mixer').open = true; this.renderMixer(); }
     renderMixer() {
-      const { icon, esc } = this.host, row = (data, glyph, name, volume, max) => `<div class="cm-mix-row" ${data}><span class="cm-mix-name">${icon(glyph)}<span>${esc(name)}</span></span><input type="range" min="0" max="${max}" step="1" value="${Math.min(max, volume)}" aria-label="Громкость: ${esc(name)}"><output>${volume} %</output></div>`;
+      const { icon, esc } = this.host, row = (data, glyph, name, volume, max, extra = '') => `<div class="cm-mix-row" ${data}><span class="cm-mix-name">${icon(glyph)}<span>${esc(name)}</span>${extra}</span><input type="range" min="0" max="${max}" step="1" value="${Math.min(max, volume)}" aria-label="Громкость: ${esc(name)}"><output>${volume} %</output></div>`;
       const named = t => this.host.ref(t.id).name.replace(/\.[^.]+$/, ''), { music, tailMusic, trial } = this;
+      const track = (t, kind, glyph) => row(`data-mix-track="${t.id}" data-kind="${kind}"`, glyph, named(t), t.volume ?? 8, 100, trial ? '' : `<button type="button" class="icon-button cm-mix-remove" data-mix-remove title="Убрать из роликов" aria-label="Убрать из роликов: ${esc(named(t))}">${icon('close')}</button>`);
       $('cm-mix-panel').innerHTML = row('data-mix-video', 'film', 'Звук видео', Math.round(this.settings.videoVolume ?? 100), 200)
-        + music.map(t => row(`data-mix-track="${t.id}" data-kind="music"`, 'music', named(t), t.volume ?? 8, 100)).join('')
-        + tailMusic.map(t => row(`data-mix-track="${t.id}" data-kind="tailMusic"`, 'tail', named(t), t.volume ?? 8, 100)).join('')
+        + music.map(t => track(t, 'music', 'music')).join('') + tailMusic.map(t => track(t, 'tailMusic', 'tail')).join('')
         + (trial ? '<div class="button-row"><button type="button" class="button small primary" data-trial="keep">Добавить в ролик</button><button type="button" class="button small quiet" data-trial="drop">Не нужно</button></div>'
           : `<button type="button" class="cm-link-button" data-goto-view="library">${music.length ? 'Выбрать другую музыку' : 'Выбрать музыку'}${icon('chevron')}</button>`);
     }
@@ -719,7 +719,11 @@
 
       on('ed-mixer', 'toggle', () => { if ($('ed-mixer').open) this.renderMixer(); else this.endTrial(); });
       on('cm-mix-panel', 'input', e => this.mix(e, false)); on('cm-mix-panel', 'change', e => this.mix(e, true));
-      on('cm-mix-panel', 'click', e => { const b = e.target.closest('[data-trial]'); if (b) this.endTrial(b.dataset.trial === 'keep'); });
+      on('cm-mix-panel', 'click', e => {
+        const answer = e.target.closest('[data-trial]'), track = e.target.closest('[data-mix-remove]')?.closest('.cm-mix-row');
+        if (answer) this.endTrial(answer.dataset.trial === 'keep');
+        if (track) { this.host.removeTrack(track.dataset.kind, track.dataset.mixTrack); this.rebuild(); this.renderMixer(); }
+      });
       on('ed-timeline', 'click', e => { if (e.target.closest('[data-open=sound]')) this.openMixer(); });
 
       let size = '';

@@ -175,6 +175,27 @@ test('many files linked at once: one entry per file, all of them survive a resta
   }
 });
 
+test('the list keeps the order in which files were added, whichever was read first', async () => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'creo-linked-order-')), library = path.join(tmp, 'library');
+  try {
+    const files = ['b', 'c', 'a'].map(name => path.join(tmp, name + '.mp4')), songs = path.join(library, 'Музыка');
+    await fsp.mkdir(songs, { recursive: true });
+    await Promise.all([...files, path.join(songs, '10.mp3'), path.join(songs, '9.mp3')].map(file => fsp.writeFile(file, path.basename(file))));
+    // The first file takes the longest to read.
+    const engine = { ...stubEngine(), async probe(file) { await new Promise(r => setTimeout(r, [30, 15, 0][files.indexOf(file)])); return probe; } };
+    const open = () => client(createCreoAPI(tmp, { dataDir: path.join(tmp, 'data'), libraryDir: library, engine, desktop: true })), request = open();
+    const names = async (ask, kind) => (await ask('GET', 'catalog')).json.media.filter(m => m.kind === kind).map(m => m.name);
+    await request('GET', 'catalog');
+    await Promise.all(files.map((file, i) => request('POST', 'link', { kind: 'inputs', path: file, at: 1000 + i })));
+    assert.deepEqual(await names(request, 'inputs'), ['b.mp4', 'c.mp4', 'a.mp4']);
+    await request('POST', 'link', { kind: 'inputs', path: files[0] });
+    assert.deepEqual(await names(open(), 'inputs'), ['c.mp4', 'a.mp4', 'b.mp4'], 'a file added again stands with the last ones, also after a restart');
+    assert.deepEqual(await names(request, 'music'), ['9.mp3', '10.mp3'], 'the library goes by name');
+  } finally {
+    await fsp.rm(tmp, { recursive: true, force: true });
+  }
+});
+
 /** A program with an empty data folder. `engine` replaces parts of the stub, `upload` adds a copy, `reopen` starts the program again. */
 async function program(run, engine = {}) {
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'creo-trash-')), dataDir = path.join(tmp, 'data');

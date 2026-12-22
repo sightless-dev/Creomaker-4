@@ -71,7 +71,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   return writeChain;
  };
  const saveConfig=()=>atomic(configFile,{outputDir:path.resolve(results)===path.resolve(defaultResults)?null:results,outputMode});
- const publicMedia=m=>({id:m.id,name:m.name,kind:m.kind,size:m.size,builtin:!!m.builtin,source:m.source,probe:m.probe,...(m.linked?{linked:true,location:m.path,missing:isMissing(m)}:{}),...(m.forgotten?{forgotten:true}:{})});
+ const publicMedia=m=>({id:m.id,name:m.name,kind:m.kind,size:m.size,at:m.at,builtin:!!m.builtin,source:m.source,probe:m.probe,...(m.linked?{linked:true,location:m.path,missing:isMissing(m)}:{}),...(m.forgotten?{forgotten:true}:{})});
  const publicJob=j=>({id:j.id,status:j.status,progress:j.progress,label:j.label,logs:j.logs,outputs:j.outputs,createdAt:j.createdAt,mode:j.mode,error:j.error,outputDir:j.outputDir||path.join(results,j.id),total:j.total,active:j.status==='running'?j.active:undefined,sources:j.sources,summary:j.summary,queuePosition:j.status==='queued'?queue.findIndex(q=>q.job.id===j.id)+1:undefined});
  /* Files added together share one write: the one that waits for the write before it. */
  let waitingSave=null;
@@ -250,7 +250,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
    }
    if(!authorize(req,url)){json(res,401,{error:'Откройте вкладку CreoMaker заново.'});return true;}
    if(route==='session'&&req.method==='DELETE'){tokens.delete(req.headers['x-creo-token']);json(res,200,{ok:true});return true;}
-   if(route==='catalog'&&req.method==='GET'){await refreshLibrary();let ver='1.1.0';try{ver=JSON.parse(await fsp.readFile(path.join(root,'package.json'),'utf8')).version||ver;}catch{}json(res,200,{media:[...media.values()].filter(m=>m.linked||!m.forgotten).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true})).map(publicMedia),jobs:[...jobs.values()].map(publicJob).reverse(),defaults,formats,platform:process.platform,version:ver,outputRoot:results,defaultOutputRoot:defaultResults,isCustomOutput:path.resolve(results)!==path.resolve(defaultResults),linkFiles:desktop,outputMode,libraryDir:userLibrary,available:fs.existsSync(engine.ffmpeg)&&fs.existsSync(engine.ffprobe)});return true;}
+   if(route==='catalog'&&req.method==='GET'){await refreshLibrary();let ver='1.1.0';try{ver=JSON.parse(await fsp.readFile(path.join(root,'package.json'),'utf8')).version||ver;}catch{}json(res,200,{media:[...media.values()].filter(m=>m.linked||!m.forgotten).sort(Profiles.byAdded).map(publicMedia),jobs:[...jobs.values()].map(publicJob).reverse(),defaults,formats,platform:process.platform,version:ver,outputRoot:results,defaultOutputRoot:defaultResults,isCustomOutput:path.resolve(results)!==path.resolve(defaultResults),linkFiles:desktop,outputMode,libraryDir:userLibrary,available:fs.existsSync(engine.ffmpeg)&&fs.existsSync(engine.ffprobe)});return true;}
    if(route==='set-output-dir'&&req.method==='POST'){
     const b=await body(req);let raw=typeof b.path==='string'?b.path.trim():'';
     raw=raw.replace(/^["']+|["']+$/g,'').trim();
@@ -326,7 +326,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     const kind=url.searchParams.get('kind'),name=path.basename(url.searchParams.get('name')||'').replace(/[\x00-\x1f]/g,''),ext=path.extname(name).toLowerCase();
     const allowed=allowedExts(kind);if(!allowed.includes(ext))throw Error('Этот тип файла не подходит для выбранной группы.');
     const id=crypto.randomUUID(),file=path.join(uploads,id+ext),temp=file+'.part';let size=0;importCount++;
-    try{await pipeline(req,new Transform({transform(chunk,_,cb){size+=chunk.length;if(size>8*1024**3)return cb(Error('Один файл — максимум 8 ГБ.'));cb(null,chunk);}}),fs.createWriteStream(temp,{flags:'wx'}));await move(temp,file);const probe=await engine.probe(file);if(['inputs','tails','intros'].includes(kind)&&!probe.width||['music','tailMusic'].includes(kind)&&!probe.audio)throw Error('В файле нет нужного видео или аудио потока.');const m={id,name,kind,size,path:file,probe};media.set(id,m);await saveMedia();json(res,201,publicMedia(m));}
+    try{await pipeline(req,new Transform({transform(chunk,_,cb){size+=chunk.length;if(size>8*1024**3)return cb(Error('Один файл — максимум 8 ГБ.'));cb(null,chunk);}}),fs.createWriteStream(temp,{flags:'wx'}));await move(temp,file);const probe=await engine.probe(file);if(['inputs','tails','intros'].includes(kind)&&!probe.width||['music','tailMusic'].includes(kind)&&!probe.audio)throw Error('В файле нет нужного видео или аудио потока.');const m={id,name,kind,size,path:file,probe,at:Number(url.searchParams.get('at'))||Date.now()*1000};media.set(id,m);await saveMedia();json(res,201,publicMedia(m));}
     catch(e){await fsp.unlink(temp).catch(()=>{});if(!media.has(id))await fsp.unlink(file).catch(()=>{});throw e;}finally{importCount--;}
     return true;
    }
@@ -340,7 +340,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     let m=same();const stale=!m||m.size!==file.size||m.changed!==file.changed,probe=stale?await probeFor(file.path,kind):m.probe;
     m||=same(); // several files are added at once, so the same one may have arrived meanwhile
     const added=!m;if(added){m={id:crypto.randomUUID(),name:path.basename(file.path),kind,path:file.path,linked:true};media.set(m.id,m);}
-    if(stale||m.forgotten){Object.assign(m,{probe,size:file.size,changed:file.changed});delete m.forgotten;await saveMedia();}
+    Object.assign(m,{probe,size:file.size,changed:file.changed,at:Number(b.at)||Date.now()*1000});delete m.forgotten;await saveMedia();
     json(res,added?201:200,publicMedia(m));return true;
    }
    if(route==='relink'&&req.method==='POST'){

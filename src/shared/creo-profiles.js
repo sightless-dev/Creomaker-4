@@ -52,7 +52,10 @@
  const extensionOf=name=>/\.([^.\\/]+)$/.exec(String(name||''))?.[1].toLowerCase()||'';
  /** Extensions of a library section: clips and photos, tails and intros, music. */
  const typesFor=kind=>kind==='inputs'?[...fileTypes.video,...fileTypes.image]:kind==='tails'||kind==='intros'?fileTypes.video:fileTypes.audio;
- const accepts=(kind,name)=>typesFor(kind).includes(extensionOf(name));
+ /* Names with a dot in front are service files of macOS: «._clip.mp4» is no clip. */
+ const accepts=(kind,name)=>!String(name).startsWith('.')&&typesFor(kind).includes(extensionOf(name));
+ /** Order of the media lists: first the files that come with the library, by name, then the user's in the order they were added. */
+ const byAdded=(a,b)=>(a.at||0)-(b.at||0)||a.name.localeCompare(b.name,'ru',{numeric:true});
  const extOf=name=>{const m=/\.[^.\/]+$/.exec(String(name||''));return m?m[0].toLowerCase():'';};
  function safeBase(name){const n=String(name||''),e=extOf(n);return (e?n.slice(0,-e.length):n).replace(/[^\p{L}\p{N}._-]/gu,'_').slice(0,80)||'media';}
  function safeTag(tag){return String(tag||'').trim().replace(/[^\p{L}\p{N}_-]/gu,'_').replace(/_+/g,'_').replace(/^_|_$/g,'').slice(0,32);}
@@ -172,6 +175,6 @@
   };
  }
 
- return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,fileTypes,typesFor,accepts,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
+ return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,fileTypes,typesFor,accepts,byAdded,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
 });
 

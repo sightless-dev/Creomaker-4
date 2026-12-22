@@ -194,6 +194,9 @@
 .cm-mix-name { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 560; }
 .cm-mix-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-mix-name .ui-icon { width: 15px; height: 15px; color: var(--accent); }
+.cm-mix-remove { width: 20px; height: 20px; margin: -3px 0; color: var(--muted); }
+.cm-mix-remove:hover { color: var(--text); }
+.cm-mix-name .cm-mix-remove .ui-icon { width: 12px; height: 12px; color: inherit; }
 .cm-mix-row output { order: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
 .cm-popover-body .cm-mix-row input { grid-column: 1 / -1; order: 2; width: 100%; }
 .cm-mix-panel > .cm-link-button { align-self: flex-start; }
@@ -213,10 +216,9 @@
 .tl-scroll { overflow: scroll hidden; touch-action: none; outline: none; }
 .tl-body { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 100%; }
 .tl-ruler { position: relative; height: 22px; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; cursor: ew-resize; }
-.tl-ruler::before { content: ""; position: absolute; left: 12px; right: 0; bottom: 0; height: 4px; background: repeating-linear-gradient(90deg, var(--faint) 0 1px, transparent 1px var(--tick, 12px)); opacity: 0.6; }
-.tl-ruler span { position: absolute; top: 1px; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
-.tl-ruler span[data-zero] { transform: none; }
-.tl-ruler span[data-end] { transform: translateX(calc(11px - 100%)); }
+.tl-ruler::before { content: ""; position: absolute; left: 12px; width: var(--ticks, 100%); bottom: 0; height: 4px; background: repeating-linear-gradient(90deg, var(--faint) 0 1px, transparent 1px var(--tick, 12px)); opacity: 0.6; }
+.tl-ruler span { position: absolute; top: 1px; bottom: 0; padding-left: 9px; white-space: nowrap; pointer-events: none; }
+.tl-ruler span::before { content: ""; position: absolute; left: 0; bottom: 0; width: 1px; height: 9px; background: var(--faint); }
 .tl-ruler:focus-visible { outline-offset: -2px; border-radius: 13px 13px 0 0; }
 .tl-lane { position: relative; flex: none; }
 .tl-clips { height: 50px; }

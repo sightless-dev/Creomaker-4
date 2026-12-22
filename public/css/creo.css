@@ -48,22 +48,8 @@ input[type=checkbox].cm-check:indeterminate { background: var(--fill-hover) line
 
 /* ================= Media bin ================= */
 .cm-sources { position: relative; }
-.cm-dropzone {
-  display: none;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin: 4px 12px 12px;
-  padding: 34px 16px;
-  border-radius: 16px;
-  border: 1.5px dashed var(--hairline-strong);
-  background: var(--glass-2);
-  text-align: center;
-}
-.cm-dropzone strong { font-size: 13px; font-weight: 600; color: var(--text-2); }
-.cm-sources.is-empty .cm-dropzone { display: flex; }
-.cm-sources.drag-over::before {
+/* Files can be dropped anywhere on the screen; the place where they will appear lights up. */
+.cm-sources.drag-over:not(.is-empty)::before, .cm-sources.is-empty.drag-over + .cm-editor::before, .cm-lib-card.drag-over::before {
   content: "Отпустите, чтобы добавить";
   position: absolute;
   inset: 6px;
@@ -76,6 +62,7 @@ input[type=checkbox].cm-check:indeterminate { background: var(--fill-hover) line
   color: var(--text);
   font-weight: 600;
 }
+.cm-sources.is-empty.drag-over + .cm-editor > .cm-preview-empty { opacity: 0; }
 .cm-files { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 0 calc(8px - var(--bar)) 8px 8px; display: flex; flex-direction: column; gap: 2px; }
 .cm-file {
   position: relative;

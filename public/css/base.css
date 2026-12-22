@@ -503,13 +503,15 @@ dialog.modal::backdrop { background: rgba(6, 8, 14, 0.42); }
 /* ---------- Toasts ---------- */
 .cm-toast-container {
   position: fixed;
-  left: calc(var(--rail-w) + 12px);
-  bottom: calc(var(--statusbar-h) + 12px);
+  inset: calc(var(--titlebar-h) + 6px) 0 auto;
   z-index: 50;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse; /* the newest stands on top */
+  align-items: center;
   gap: 8px;
+  width: fit-content;
   max-width: min(420px, calc(100vw - 40px));
+  margin: 0 auto;
   pointer-events: none;
 }
 .cm-toast {
@@ -527,14 +529,14 @@ dialog.modal::backdrop { background: rgba(6, 8, 14, 0.42); }
   pointer-events: auto;
   animation: toast-in .28s var(--ease);
 }
-.cm-toast.is-leaving { opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s; }
-@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
+.cm-toast.is-leaving { opacity: 0; transform: translateY(-6px); transition: opacity .2s, transform .2s; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-10px) scale(0.98); } to { opacity: 1; transform: none; } }
 .cm-toast-icon { color: var(--info); margin-top: 1px; }
 .cm-toast.is-error .cm-toast-icon { color: var(--danger); }
 .cm-toast-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cm-toast-action { flex: none; height: 24px; margin: -3px 0; padding: 0 9px; border: 0; border-radius: 8px; background: var(--fill-hover); color: var(--text); font-size: 12.5px; font-weight: 600; }
 .cm-toast-action:hover { background: var(--accent-soft); color: var(--accent); }
-.cm-toast-close { flex: none; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
+.cm-toast-close { flex: none; width: 22px; height: 22px; margin: -2px 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
 .cm-toast-close:hover { background: var(--fill); color: var(--text); }
 .cm-toast-close .ui-icon { width: 13px; height: 13px; }
 

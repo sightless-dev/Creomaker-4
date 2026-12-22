@@ -5,7 +5,7 @@
   const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
   const clock = t => { const s = Math.max(0, t), m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
   const exact = t => { const s = Math.max(0, t), m = Math.floor(s / 60); return m + ':' + (s % 60).toFixed(1).padStart(4, '0').replace('.', ','); };
-  const PAD = 12, CLIP_H = 50, LANE_H = 24;
+  const PAD = 12, CLIP_H = 50, LANE_H = 24, LABEL = 42;
 
   /* ---------- Small frames for the strip, taken from the files one by one in the background ---------- */
   class Filmstrips {
@@ -213,15 +213,18 @@
       return el;
     }
 
+    /** A number stands to the right of its mark, so the playhead at the start covers the mark and not the number. The
+        marks end with the clip: the tails after it are drawn shorter than they are. */
     drawRuler() {
       const { plan } = this.state, step = [.1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find(s => s * this.scale >= 58) || 900;
       const marks = [], from = Math.max(0, this.t(this.scroll.scrollLeft - 200)), to = Math.min(plan.mainEnd, this.t(this.scroll.scrollLeft + this.root.clientWidth + 200));
-      for (let i = Math.floor(from / step); i * step <= to + 1e-6; i++) if (this.x(i * step) < this.x(plan.mainEnd) - 26 || !this.tailWidth) marks.push([i * step, step < 1 ? exact(i * step) : clock(i * step)]);
+      for (let i = Math.floor(from / step); i * step <= to + 1e-6; i++) if (this.x(i * step) < this.x(plan.mainEnd) - LABEL || !this.tailWidth) marks.push([i * step, step < 1 ? exact(i * step) : clock(i * step)]);
       if (this.tailWidth) marks.push([plan.mainEnd, clock(plan.mainEnd)]);
+      this.ruler.style.setProperty('--ticks', plan.mainEnd * this.scale + 1 + 'px');
       const key = marks.map(m => this.x(m[0]).toFixed(1) + m[1]).join('|');
       if (key === this.rulerKey) return;
       this.rulerKey = key;
-      this.ruler.replaceChildren(...marks.map(([t, label]) => { const el = document.createElement('span'); el.style.left = this.x(t) + 'px'; el.textContent = label; if (!t) el.dataset.zero = ''; else if (this.x(t) > PAD + this.width - 10) el.dataset.end = ''; return el; }));
+      this.ruler.replaceChildren(...marks.map(([t, label]) => { const el = document.createElement('span'); el.style.left = this.x(t) + 'px'; if (this.x(t) + LABEL <= PAD * 2 + this.width) el.textContent = label; return el; }));
       this.ruler.style.setProperty('--tick', step * this.scale / 5 + 'px');
     }
 

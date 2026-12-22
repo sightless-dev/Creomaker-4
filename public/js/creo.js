@@ -454,10 +454,21 @@
  function openTrash(){const dialog=$('cm-trash-dialog');if(!dialog.open)dialog.showModal();$('cm-trash-list').scrollTop=0;renderTrash();}
  /** Imports follow one another: music added while the clips are still being read waits for its turn. */
  async function upload(files,kind){
-  const selected=[...files].filter(f=>P.accepts(kind,f.name)).map(file=>({file,path:localPath(file)}));if(!selected.length)throw Error('Нет подходящих медиафайлов.');
+  const selected=[...files].filter(f=>P.accepts(kind,f.name)).map(file=>({file,path:localPath(file)}));
+  if(!selected.length&&kind==='inputs'&&[...files].some(f=>P.accepts('music',f.name)))return addSongs(files);
+  if(!selected.length)throw Error('Нет подходящих файлов. Сюда можно добавить '+({inputs:'видео или фото',music:'музыку',tailMusic:'музыку'}[kind]||'видео')+'.');
+  // Systems hand files over in an order of their own (Windows starts with the last one clicked), so they are sorted: «ролик 2» before «ролик 10».
+  const place=({file,path})=>path||file.webkitRelativePath||file.name;selected.sort((a,b)=>place(a).localeCompare(place(b),'ru',{numeric:true}));
   const {signal}=uploadController||=new AbortController();
   const task=importTask=(importTask||Promise.resolve()).catch(()=>{}).then(()=>uploadFiles(selected,kind,signal)).finally(()=>{if(importTask===task)importTask=uploadController=null;updateEstimate();});
   updateEstimate();return task;
+ }
+ /** Songs dropped on the clip become the music of the batch. */
+ async function addSongs(files){
+  if(workspace.settings.mode==='tiktok')throw Error('В режиме TikTok музыка не добавляется. Откройте «Подготовку».');
+  checkpoint('музыка ролика');const {added,failed}=await upload(files,'music');if(!added)return;
+  workspace.settings.musicMix=true;settingsHTML();updateStage();save();if(current&&!isImage(current))editor.openMixer();
+  if(!failed)status('Музыка добавлена ко всем роликам.');
  }
  /** Starts up to `lanes` calls at once and hands their results to `done` in the order of the items. */
  async function inOrder(items,lanes,start,done){
@@ -468,17 +479,19 @@
  /** Files on this computer stay where they are and are only read, so several are read at once. A file is in the list
      as soon as it is ready, and the first one that suits the mode opens at once. */
  async function uploadFiles(selected,kind,signal){
-  const linked=selected.every(x=>x.path),failed=[];let count=0,shown=performance.now(),last=null,open=kind==='inputs';
-  const send=({file,path})=>path?api('link',{method:'POST',data:{kind,path},signal}):api('upload?kind='+kind+'&name='+encodeURIComponent(file.name),{method:'POST',body:file,signal});
+  const linked=selected.every(x=>x.path),failed=[],list=$('cm-files');let count=0,shown=performance.now(),first=null,last=null,seen=0,open=kind==='inputs';
+  // `at` keeps the order of the list after a restart, whichever file is read first.
+  const began=Date.now()*1000;selected.forEach((item,i)=>{item.at=began+i;});
+  const send=({file,path,at})=>path?api('link',{method:'POST',data:{kind,path,at},signal}):api('upload?kind='+kind+'&at='+at+'&name='+encodeURIComponent(file.name),{method:'POST',body:file,signal});
   const add=m=>{
-   // Linking the same file twice returns the existing library entry.
-   replaceMedia(m);last=m;if(inTrash(m.id))workspace.trash=workspace.trash.filter(t=>t.id!==m.id);
+   // Linking the same file twice returns the existing library entry; it moves to the end, to the others that were just added.
+   media=media.filter(x=>x.id!==m.id);replaceMedia(m);first??=m;last=m;if(inTrash(m.id))workspace.trash=workspace.trash.filter(t=>t.id!==m.id);
    if(kind==='inputs'){if(!workspace.selected.includes(m.id))workspace.selected.push(m.id);}
    else if(!workspace[kind].some(v=>(typeof v==='string'?v:v.id)===m.id))workspace[kind].push(idKinds.has(kind)?m.id:{id:m.id,volume:8});
    if(kind==='tails'&&settleTails())settingsHTML();
   };
   const show=async()=>{shown=performance.now();if(kind==='inputs')renderFiles();else{renderLibrary();updateStage();}await persist();};
-  const openFile=m=>{open=false;selectFile(m.id).catch(e=>status(userMessage(e),true));};
+  const openFile=m=>{open=false;selectFile(m.id).catch(e=>status(userMessage(e),true));seen=list.scrollTop;};
   const progress=()=>status(`${linked?'Подключение без копирования':'Копирование на этот компьютер'}: ${Math.min(count+1,selected.length)}/${selected.length} · ${selected[Math.min(count,selected.length-1)].file.name}`);
   progress();
   await inOrder(selected,linked?Math.min(8,Math.max(2,navigator.hardwareConcurrency||4)):1,send,async({file},{value,error})=>{
@@ -492,7 +505,10 @@
   else if(count===1)status('Файл «'+failed[0].name+'» не добавлен: '+failed[0].why+'.',true);
   else status('Добавлено '+(count-failed.length)+' из '+count+'. Не добавлены: '+failed.slice(0,3).map(f=>'«'+f.name+'» ('+f.why+')').join('; ')+(failed.length>3?' и ещё '+(failed.length-3):'')+'.',true);
   // The import ends here; the viewer opens the clip by itself and never holds the run button.
-  if(open&&last)openFile(last);}
+  if(open&&last)openFile(last);
+  // A long list shows the new files, unless the user has scrolled it meanwhile.
+  if(kind==='inputs'&&first&&list.scrollTop===seen)rowOf(first.id)?.scrollIntoView({block:'start'});
+  return {added:count-failed.length,failed:failed.length};}
 
  /* ---------- Editor ---------- */
  const compactPreview=matchMedia('(max-width:600px)');
@@ -512,11 +528,12 @@
   note.hidden=!text;note.textContent=text;
   if(editor.media!==current)editor.open(current);else editor.refresh();
   syncTikTok();}
+ const rowOf=id=>$('cm-files').querySelector(`[data-media-id="${id}"]`);
  async function selectFile(id,{showEditor=false}={}){const serial=++opened;closeCopyPanel();
   const chosen=refs.get(id);if(!chosen)return;
   // The previous clip stays on screen until the new one is known, so switching files never shows an empty frame.
   if(!chosen.probe&&!chosen.missing){chosen.probe=await api('probe',{method:'POST',data:{id}});if(serial!==opened)return;}
-  current=chosen;paintThumb(chosen);renderFiles();updateStage();updateNameExample();
+  current=chosen;paintThumb(chosen);renderFiles();rowOf(id)?.scrollIntoView({block:'nearest'});updateStage();updateNameExample();
   if(chosen.missing)throw Error(missingNote(chosen));
   if(!chosen.probe.width)throw Error('Файл не содержит изображения.');
   if(showEditor&&compactPreview.matches){setCompactPreview(true);$('cm-editor').scrollIntoView({block:'nearest'});}
@@ -527,14 +544,16 @@
   const field=document.querySelector(`#cm-${kind}-list [data-track-id="${CSS.escape(id)}"] input[type=number]`);if(field)field.value=v;
   if(commit){save();presetState();}}
  function addTrack({id,volume}){checkpoint('музыка ролика');workspace.music=[...workspace.music.filter(t=>t.id!==id),{id,volume}];workspace.settings.musicMix=true;$('cm-music-mix').checked=true;renderLibrary();save();presetState();}
- const editor=new CreoEditor({icon,esc,plural,status,api,edit,save,checkpoint,snapshot,setFormat,setTrackVolume,addTrack,
+ /** The track leaves the clips and stays in the library. */
+ function removeTrack(kind,id){checkpoint('музыка ролика');workspace[kind]=workspace[kind].filter(t=>t.id!==id);renderLibrary();save();presetState();}
+ const editor=new CreoEditor({icon,esc,plural,status,api,edit,save,checkpoint,snapshot,setFormat,setTrackVolume,addTrack,removeTrack,
   get workspace(){return workspace;},
   ref:id=>refs.get(id),
   poster(id){const t=thumbs.get(id);if(!t?.url)return null;if(!t.picture){t.picture=new Image();t.picture.onload=()=>editor.drawSoon();t.picture.src=t.url;}return t.picture.naturalWidth?t.picture:null;},
   url:(route,id)=>'/api/creo/'+route+'?id='+encodeURIComponent(id)+'&token='+token,
   setEdit(next){workspace.edits[current.id]=next;},
   push(label,before){history.push(label,before);lastCheckpoint={key:'',time:0};updateUndo();},
-  changed(){save();updateUndo();const row=$('cm-files').querySelector(`[data-media-id="${CSS.escape(current.id)}"]`);if(row&&!!row.querySelector('.cm-file-flag')!==hasEdit(current.id))renderFiles();updatePlanIfOpen();},
+  changed(){save();updateUndo();const row=rowOf(current.id);if(row&&!!row.querySelector('.cm-file-flag')!==hasEdit(current.id))renderFiles();updatePlanIfOpen();},
   setSplit(split){workspace.view=split?'split':'result';save();updateStage();},
   setVideoVolume:(value,commit)=>setVideoVolume(value,commit),
   onPlay:()=>stopInlineAudio()
@@ -903,7 +922,7 @@
    if(known.length===bundled.length&&bundled.every(item=>refs.get(item.id)?.source===item.source))return;
    for(const [id,item] of refs)if(item.builtin)refs.delete(id);
    for(const item of bundled)refs.set(item.id,item);
-   media=[...media.filter(item=>!item.builtin),...bundled].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
+   media=[...media.filter(item=>!item.builtin),...bundled].sort(P.byAdded);
    let changed=settleTails();
    for(const kind of ['tails','intros','music','tailMusic']){
     const keep=workspace[kind].filter(item=>refs.has(typeof item==='string'?item:item.id));
@@ -931,7 +950,6 @@
  on('cm-style-presets','click',e=>{const b=e.target.closest('[data-cm-profile]');if(!b)return;const p=P.presets.find(p=>p.id===b.dataset.cmProfile);if(!p)return;checkpoint('профиль «'+p.label+'»');Object.assign(workspace.settings,p.settings);settingsHTML();save();updateStage();updateEstimate();});
  for(const kind of ['inputs','tails','intros','music','tailMusic']){$('cm-pick-'+kind).accept=pickerTypes(kind);on('cm-add-'+kind,'click',()=>$('cm-pick-'+kind).click());on('cm-pick-'+kind,'change',async e=>{const files=[...e.target.files];e.target.value='';await upload(files,kind);});}
  on('cm-add-folder','click',()=>$('cm-pick-folder').click());on('cm-pick-folder','change',async e=>{const files=[...e.target.files];e.target.value='';await upload(files,'inputs');});
- $('cm-drop').addEventListener('dragover',e=>{e.preventDefault();$('cm-drop').classList.add('drag-over');});$('cm-drop').addEventListener('dragleave',()=>$('cm-drop').classList.remove('drag-over'));$('cm-drop').addEventListener('drop',e=>{e.preventDefault();$('cm-drop').classList.remove('drag-over');upload(e.dataTransfer.files,'inputs').catch(err=>status(err.message,true));});
  on('cm-files','click',e=>{
   const row=e.target.closest('[data-media-id]');if(!row)return;
   const id=row.dataset.mediaId;
@@ -1021,7 +1039,7 @@
   if(e.target.closest('[data-play-track]')){const kind=row.dataset.kind;if(idKinds.has(kind)){stopInlineAudio();openPlayer({url:mediaURL(m.id),name:m.name,audio:false,volume:1});}else{const volInput=row.querySelector('input[type=number]'),rawVol=volInput?Number(volInput.value):(workspace[kind].find(v=>v.id===m.id)?.volume??8);toggleInlineAudio(kind,m.id,mediaURL(m.id),rawVol,m.name);}return;}
   if(e.target.closest('.cm-tiles .cm-thumb'))return row.querySelector('input[type=checkbox]').click();
   const move=e.target.closest('[data-order]');if(move){const list=workspace[row.dataset.kind],index=list.indexOf(m.id),target=index+Number(move.dataset.order);if(index>=0&&target>=0&&target<list.length){checkpoint(row.dataset.kind==='intros'?'порядок вставок':'порядок хвостов');[list[index],list[target]]=[list[target],list[index]];renderLibrary();save();$('cm-'+row.dataset.kind+'-list')?.querySelector(`[data-track-id="${m.id}"] [data-order="${move.dataset.order}"]`)?.focus();}}});
- on('cm-empty-pick','click',()=>$('cm-pick-inputs').click());on('cm-drop-pick','click',()=>$('cm-pick-inputs').click());
+ on('cm-empty-pick','click',()=>$('cm-pick-inputs').click());
  on('cm-toggle-all-files','change',e=>{checkpoint('выбор всех файлов');workspace.selected=e.target.checked?visibleInputs().map(m=>m.id):[];save();renderFiles();});
  on('cm-library-folder','click',()=>openLibraryFolder());
  document.querySelector('.cm-layers-grid')?.addEventListener('click',e=>{const b=e.target.closest('[data-library-folder]');if(!b)return;e.preventDefault();openLibraryFolder(b.dataset.libraryFolder).catch(err=>status(userMessage(err),true));});

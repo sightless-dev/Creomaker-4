@@ -304,6 +304,17 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
       holder.kill(); await once(holder, 'close');
       trash.then = await erase('next'); trash.left = [held, next].filter(there).length;
       check('Trash · a copy that another program holds is deleted later', trash.kept === (process.platform === 'win32') && trash.kept === /держит другая программа/.test(trash.said) && !trash.left, JSON.stringify(trash));
+
+      // 5e. A folder dropped from the disk: its clips are linked where they lie, nothing is copied.
+      const folder = path.join(tmp, 'folder'), beside = path.join('folder', 'drop 2.mp4'), inside = path.join('folder', 'inside', 'drop 1.mp4'), copies = () => fs.readdirSync(uploads).length, copied = copies();
+      fs.mkdirSync(path.join(folder, 'inside'), { recursive: true }); for (const file of [beside, inside]) fs.copyFileSync(clip, path.join(tmp, file));
+      const where = await js("(() => { const r = document.getElementById('cm-files').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()"), hand = win.webContents.debugger;
+      if (!cdp) hand.attach();
+      for (const type of ['dragEnter', 'dragOver', 'dragOver', 'drop']) { await hand.sendCommand('Input.dispatchDragEvent', { type, ...where, data: { items: [], files: [folder], dragOperationsMask: 1 } }); await sleep(150); }
+      await waitFor(row('drop 1'), 20);
+      if (!cdp) hand.detach();
+      const linked = await js("[...document.querySelectorAll('#cm-files .cm-file-select')].map(b => b.title).slice(-2)");
+      check('A dropped folder brings its clips without copying', linked[0]?.endsWith(beside) && linked[1]?.endsWith(inside) && copies() === copied, JSON.stringify({ linked, copies: copies() - copied }));
     } catch (e) { check('Listen with video', false, String(e.message).slice(0, 300)); }
 
     const cspErrors = logLines.filter(l => /Content Security Policy/i.test(l));

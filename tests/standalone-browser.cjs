@@ -75,7 +75,8 @@ const GRID = [36, 64];
     await page.locator('#cm-ffmpeg').filter({ hasText: /готов/i }).waitFor();
 
     /* ---------- An empty window ---------- */
-    assert.equal(await page.isVisible('#cm-preview-empty'), true);
+    const pick = page.locator('button:visible', { hasText: 'Выбрать файлы' });
+    assert.deepEqual([await page.isVisible('#cm-preview-empty'), await pick.count()], [true, 1]);
     assert.equal(await page.isDisabled('#cm-run'), true);
     // A fresh install has no tails yet: they are off and do not block an export. With the first ones they are on again.
     assert.equal(await page.isChecked('#cm-tailmix'), false, 'tails rest while there are none');
@@ -161,6 +162,7 @@ const GRID = [36, 64];
     const remove = async name => { const row = page.locator('#cm-files .cm-file', { hasText: name }); await row.hover(); await row.locator('[data-remove-file]').click(); };
     await remove('clip.mp4');
     assert.deepEqual([await files(), await bin.innerText()], [0, '1']);
+    assert.deepEqual([await pick.count(), await page.isVisible('#ed-formats')], [1, false], 'the viewer is empty again');
     await page.locator('.cm-toast-action', { hasText: 'Вернуть' }).click();
     await until(async () => await files() === 1 && await count('.tl-clip.is-main') === 2, 'the clip returns with its montage');
     assert.equal(await bin.isVisible(), false);
@@ -219,14 +221,42 @@ const GRID = [36, 64];
     await page.fill('#cm-preset-name', 'Для ленты'); await page.keyboard.press('Enter');
     await page.click('[data-resolution="720"]'); await page.click('#cm-preset-apply');
     assert.equal(await page.getAttribute('[data-resolution="1080"]', 'aria-checked'), 'true', 'a preset brings its settings back');
+
+    /* ---------- Files dropped from the disk ---------- */
+    const cdp = await context.newCDPSession(page), folder = path.join(temp, 'Ролики');
+    /** The browser lets go of the files only after it has heard the answer to the last «over». */
+    const drop = async (selector, dropped) => {
+      const box = await page.locator(selector).boundingBox();
+      const send = type => cdp.send('Input.dispatchDragEvent', { type, x: box.x + box.width / 2, y: box.y + box.height / 2, data: { items: [], files: dropped, dragOperationsMask: 1 } });
+      for (const type of ['dragEnter', 'dragOver', 'dragOver']) { await send(type); await page.waitForTimeout(100); }
+      assert.equal(await count('.drag-over'), 1, 'the place where the files will appear lights up');
+      await send('drop'); await until(async () => await count('.drag-over') === 0, 'the files are dropped');
+    };
+    const listed = () => page.$$eval('#cm-files .cm-file-name', list => list.map(item => item.textContent)), order = ['clip.mp4', 'clip 1.mp4', 'clip 2.mp4', 'clip 10.mp4'];
+    await fs.mkdir(path.join(folder, 'inside'), { recursive: true });
+    for (const name of ['clip 10.mp4', 'clip 2.mp4', 'inside/clip 1.mp4', '._clip 2.mp4', 'notes.txt']) await fs.copyFile(clip, path.join(folder, name));
+    await drop('#cm-stage', [folder]);
+    await until(async () => await files() === 4, 'a folder brings its videos'); assert.deepEqual(await listed(), order);
+    await until(async () => await text('#cm-selected-name') === 'clip 1.mp4', 'the first of the new clips opens');
+    await drop('#cm-files', [path.join(folder, 'notes.txt')]);
+    await until(async () => /Нет подходящих файлов\. Сюда можно добавить видео или фото\./.test(await text('#cm-toasts')), 'a wrong file is explained');
+    assert.equal(await page.isChecked('#cm-music-mix'), false);
+    await drop('#cm-stage', [path.join(music, 'track.m4a')]);
+    await until(async () => await page.isChecked('#cm-music-mix') && await count('.cm-mix-row[data-kind=music]') === 3, 'a song dropped on the clip becomes its music');
+    await shot('mixer');
+    for (let left = 3; left--;) { await page.locator('[data-mix-remove]').first().click(); await until(async () => await count('.cm-mix-row[data-kind=music]') === left, 'a track leaves the clips'); }
+    assert.equal(await count('#cm-music-list .cm-track'), 3, 'and stays in the library');
+    await page.keyboard.press('Escape');
+
     await page.click('#theme-toggle'); await page.click('button[data-cm-mode=clean]'); await page.waitForTimeout(500);
     await shot('light');
     await page.reload();
     await until(async () => await count('.tl-clip.is-main') === 2, 'the montage is still there after a restart');
+    assert.deepEqual(await listed(), order, 'and the order of the list');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
     assert.deepEqual(external, [], 'nothing leaves the computer');
     assert.deepEqual(errors, []);
-    console.log('PASS first start, safety, montage with undo, viewer = finished file, repeated job, imports in a row, trash, variants with tags and report, library, layout, presets, restart');
+    console.log('PASS first start, safety, montage with undo, viewer = finished file, repeated job, imports in a row, trash, variants with tags and report, library, layout, presets, dropped folder and song, restart');
   } catch (error) { if (shots) await page?.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {}); error.message += log ? '\n--- server ---\n' + log.slice(-1500) : ''; throw error; } finally {
     await browser.close();
     child.kill();

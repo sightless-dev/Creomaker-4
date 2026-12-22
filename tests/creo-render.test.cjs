@@ -98,7 +98,7 @@ test('Actual FFmpeg: stretched pixels come out in the right shape, camera files 
    const row=frame.subarray(width*(height>>1),width*((height>>1)+1)),bright=[...row].filter(v=>v>128).length,tall=Array.from({length:height},(_,y)=>frame[y*width+(width>>1)]).filter(v=>v>128).length;return {size:width+'x'+height,bright,tall};};
   for(const [name,settings,size,side] of [['crop',{},'960x720',240],['blur',{formats:['1:1'],scale:'blur'},'720x720',180],['variant',{mode:'unique',copies:1,uniqueNoise:0,rotate:0,zoom:0,blur:0,flip:false},'320x240',80],['tiktok',{mode:'tiktok',tiktokBitrate:4000},'320x240',80]]){
    const got=await box(name,settings);assert.equal(got.size,size,name);assert.ok(Math.abs(got.bright-side)<=4&&Math.abs(got.tall-side)<=4,name+': '+JSON.stringify(got));}
-  assert.ok(P.accepts('inputs','A.MTS')&&P.accepts('music','a.OPUS')&&!P.accepts('tails','a.jpg')&&!P.accepts('inputs','notes.txt'));
+  assert.ok(P.accepts('inputs','A.MTS')&&P.accepts('music','a.OPUS')&&!P.accepts('tails','a.jpg')&&!P.accepts('inputs','notes.txt')&&!P.accepts('inputs','._clip.mp4'));
  }finally{await x.done();}
 });
 
