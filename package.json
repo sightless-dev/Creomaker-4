@@ -3,6 +3,6 @@
   "version": "1.2.4",
   "private": true,
   "description": "Independent local CreoMaker video workspace",
-  "scripts": { "start": "node server.cjs", "test": "node --test tests/creo-verification.test.cjs tests/creo-workflow.test.cjs tests/linked-files.test.cjs tests/tiktok.test.cjs tests/user-library.test.cjs" },
+  "scripts": { "start": "node server.cjs", "test": "node --test tests/creo-verification.test.cjs tests/creo-workflow.test.cjs tests/linked-files.test.cjs tests/tiktok.test.cjs tests/gpu-decode.test.cjs tests/user-library.test.cjs" },
   "engines": { "node": ">=22" }
 }
