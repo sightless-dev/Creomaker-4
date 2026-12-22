@@ -10,6 +10,17 @@ const { execFileSync } = require('node:child_process');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/** Function that kept the window busy the longest in a part of a CPU profile, with its callers. Times in ms. */
+function busiest({ nodes, samples, timeDeltas }, from, length) {
+  const byId = new Map(nodes.map(n => [n.id, n])), parent = new Map(), spent = new Map();
+  for (const n of nodes) for (const child of n.children || []) parent.set(child, n.id);
+  let t = 0;
+  samples.forEach((id, i) => { const ms = timeDeltas[i] / 1000; t += ms; if (t >= from && t - ms <= from + length) spent.set(id, (spent.get(id) || 0) + ms); });
+  const [id, ms] = [...spent].sort((a, b) => b[1] - a[1])[0] || [], stack = [];
+  for (let n = id; n && stack.length < 8; n = parent.get(n)) stack.push(byId.get(n).callFrame.functionName || 'anonymous');
+  return stack.length ? Math.round(ms) + ' ms in ' + stack.join(' < ') : '';
+}
+
 async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, stopServer }) {
   fs.mkdirSync(outDir, { recursive: true });
   const report = { ok: true, platform: process.platform, arch: process.arch, versions: process.versions, origin, codeDir, checks: [], screenshots: [] };
@@ -23,8 +34,30 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
     fs.writeFileSync(file, image.toPNG());
     report.screenshots.push(name + '.png');
   };
-  function finish(code) {
-    clearTimeout(hardStop);
+  // Pauses of the window longer than half a second, with the step they came after. `main` is the part of the pause
+  // in which this process itself was busy (it calls FFmpeg synchronously to make the test clip).
+  report.pauses = [];
+  let asked = false, tick = Date.now(), lag = 0;
+  const pulse = setInterval(async () => {
+    lag = Math.max(lag, Date.now() - tick - 100); tick = Date.now();
+    if (asked) return;
+    asked = true; lag = 0;
+    const from = Date.now();
+    await js('0').catch(() => {});
+    const ms = Date.now() - from;
+    if (ms > 500) report.pauses.push({ at: new Date(from).toISOString(), ms, main: Math.max(0, lag), after: report.checks.at(-1)?.name || 'start' });
+    asked = false;
+  }, 100);
+  // CREOMAKER_SELFTEST_PROFILE=1 also writes window.cpuprofile: what the window was doing at every moment.
+  const cdp = process.env.CREOMAKER_SELFTEST_PROFILE === '1' ? win.webContents.debugger : null;
+  if (cdp) try { cdp.attach(); await cdp.sendCommand('Profiler.enable'); await cdp.sendCommand('Profiler.setSamplingInterval', { interval: 2000 }); await cdp.sendCommand('Profiler.start'); report.profileFrom = new Date().toISOString(); } catch (e) { log('[selftest] profile', e.message); }
+  async function finish(code) {
+    clearTimeout(hardStop); clearInterval(pulse);
+    if (cdp?.isAttached()) try {
+      const { profile } = await cdp.sendCommand('Profiler.stop');
+      fs.writeFileSync(path.join(outDir, 'window.cpuprofile'), JSON.stringify(profile));
+      for (const pause of report.pauses) pause.window = busiest(profile, Date.parse(pause.at) - Date.parse(report.profileFrom), pause.ms);
+    } catch (e) { log('[selftest] profile', e.message); }
     report.log = logLines.slice(-200);
     fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
     try { stopServer?.(); } catch {}

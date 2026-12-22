@@ -60,6 +60,8 @@ function log(...parts) {
   if (!app.isPackaged || SELFTEST_DIR) console.log(line);
 }
 
+app.on('child-process-gone', (_e, details) => log('Process gone:', details.type, details.reason, details.name || ''));
+
 const resourcesRoot = () => (app.isPackaged ? process.resourcesPath : path.join(__dirname, 'bundle'));
 const readJSON = async file => { try { return JSON.parse(await fsp.readFile(file, 'utf8')); } catch { return null; } };
 
