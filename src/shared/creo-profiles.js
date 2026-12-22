@@ -13,15 +13,15 @@
  ];
 
  /* ---------- Compression profiles (values from HandBrake's built-in presets) ----------
-    Source: github.com/HandBrake/HandBrake, preset/preset_builtin.json, the 720p30 rows, because CreoMaker
-    renders at most 720 px on the short side. Only the encoder settings are reused, no HandBrake code.
+    Source: github.com/HandBrake/HandBrake, preset/preset_builtin.json, the 720p30 rows. The H.264 level is left to
+    the encoder, because the result may be 720p, 1080p or 4K. Only the encoder settings are reused, no HandBrake code.
     'custom' keeps the CRF/preset/bitrate/GPU fields of the inspector. The others always encode on the CPU,
     the same way the HandBrake presets do, so quality does not depend on the user's graphics card. */
  const x265Params='strong-intra-smoothing=0:rect=0:aq-mode=1:rd=4:psy-rd=0.75:psy-rdoq=4.0:rdoq-level=1:rskip=2';
  const compression={
   custom:{label:'Свой',encoder:null},
-  hq:{label:'HQ · x264',detail:'Почти без потерь: x264 CRF 19, slow',encoder:'libx264',source:'HandBrake «HQ 720p30 Surround»',args:['-c:v','libx264','-crf','19','-preset','slow','-profile:v','high','-level:v','3.1']},
-  superhq:{label:'Super HQ · x264',detail:'Визуально без потерь: x264 CRF 17, veryslow, файл крупнее',encoder:'libx264',source:'HandBrake «Super HQ 720p30 Surround»',args:['-c:v','libx264','-crf','17','-preset','veryslow','-profile:v','high','-level:v','3.1','-x264-params','ref=5:bframes=5']},
+  hq:{label:'HQ · x264',detail:'Почти без потерь: x264 CRF 19, slow',encoder:'libx264',source:'HandBrake «HQ 720p30 Surround»',args:['-c:v','libx264','-crf','19','-preset','slow','-profile:v','high']},
+  superhq:{label:'Super HQ · x264',detail:'Визуально без потерь: x264 CRF 17, veryslow, файл крупнее',encoder:'libx264',source:'HandBrake «Super HQ 720p30 Surround»',args:['-c:v','libx264','-crf','17','-preset','veryslow','-profile:v','high','-x264-params','ref=5:bframes=5']},
   hevc:{label:'H.265 · x265',detail:'Файл примерно на треть меньше при том же качестве: x265 CRF 21, slow',encoder:'libx265',source:'HandBrake «H.265 MKV 720p30», 8 бит для совместимости',args:['-c:v','libx265','-crf','21','-preset','slow','-x265-params',x265Params+':log-level=error','-tag:v','hvc1']}
  };
  /* ---------- TikTok: one fast re-encode per video at a fixed bitrate ----------
@@ -63,7 +63,7 @@
    const image=isImage(m);
    if((clean||tt)&&image){items.push({id:m.id,name:m.name,image,skipped:tt?'Фото: режим TikTok работает только с видео':'Фото: «Подготовка» работает только с видео',outputs:[]});continue;}
    const e=edits[m.id],dur=Number(m.duration)||0;let length=image?0:dur;
-   if(clean&&e&&Number.isFinite(e.start)&&Number.isFinite(e.end))length=Math.max(0,e.end-e.start);
+   if(!tt&&!image&&e&&Number.isFinite(e.start)&&Number.isFinite(e.end))length=e.segments?.length?e.segments.reduce((sum,p)=>sum+Math.max(0,p.end-p.start)/(p.speed||1),0):Math.max(0,e.end-e.start);
    if(clean&&s.tailmix)length+=Number(s.tailSeconds)||0;
    const outputs=targets.map(target=>{const n=outputName({index,name:m.name,target,mode,image,tag:s.nameTag});if(names.has(n))duplicates.push(n);names.add(n);return n;});
    seconds+=length*outputs.length;items.push({id:m.id,name:m.name,image,outputs,length});index++;
@@ -89,19 +89,25 @@
   const end=Number(value);
   return end>duration&&(end===Math.round(duration)||end===Math.round(duration*100)/100)?duration:value;
  }
- function copyEdit(from,duration,{trim=true,zones=true}={},target){
+ /** Copies the chosen parts of one edit: the cut (with every piece and its speed), blur zones, framing, text. */
+ function copyEdit(from,duration,{trim=true,zones=true,frame=false,texts=false}={},target){
   const round2=n=>Math.round((Number(n)||0)*100)/100;
   const d=Number(duration)||0,out=target?{...target,zones:(target.zones||[]).map(z=>({...z}))}:{start:0,end:d,strength:18,zones:[],time:0};
-  if(trim&&from){let start=Math.max(0,round2(from.start)),end=Math.min(d,Number.isFinite(Number(from.end))?Number(from.end):d);if(end-start<Math.min(d,.05)-1e-9){start=0;end=d;}out.start=start;out.end=end;out.time=Math.min(d,round2(Math.max(out.time||0,0)));}
-  if(zones&&from){out.zones=(from.zones||[]).slice(0,20).map(z=>({x:z.x,y:z.y,w:z.w,h:z.h}));out.strength=from.strength??18;}
+  if(trim&&from){let start=Math.max(0,round2(from.start)),end=Math.min(d,Number.isFinite(Number(from.end))?Number(from.end):d);if(end-start<Math.min(d,.05)-1e-9){start=0;end=d;}out.start=start;out.end=end;out.time=Math.min(d,round2(Math.max(out.time||0,0)));
+   // Pieces beyond the end of a shorter clip are dropped; if none is left, the plain range above stays.
+   const parts=(from.segments||[]).map(p=>({start:p.start,end:Math.min(d,p.end),speed:p.speed||1})).filter(p=>p.end-p.start>=.05);
+   if(parts.length){out.segments=parts;out.start=Math.min(...parts.map(p=>p.start));out.end=Math.max(...parts.map(p=>p.end));}else delete out.segments;}
+  if(zones&&from){out.zones=(from.zones||[]).slice(0,20).map(z=>({x:z.x,y:z.y,w:z.w,h:z.h}));out.strength=from.strength??18;if(from.zoneSpace)out.zoneSpace=from.zoneSpace;else delete out.zoneSpace;}
+  if(frame&&from){if(from.frame)out.frame={...from.frame};else delete out.frame;}
+  if(texts&&from)out.texts=(from.texts||[]).map(t=>({...t}));
   return out;
  }
 
  /* ---------- Named user presets ---------- */
  // Content-specific metadata texts and the preview-only format are deliberately not part of a processing preset.
- const settingKeys=['mode','tiktokBitrate','tiktokSize','compression','acceleration','country','metadata','formats','scale','crf','preset','threads','noise','bitrateEnabled','bitrate','tailmix','intro','introSeconds','musicMix','musicNormalize','tailNoMusic','videoVolume','tailSeconds','fade','copies','uniqueNoise','hue','saturation','contrast','brightness','speed','flip','jpeg','zoom','rotate','blur','pitch','nameTag',...Object.keys(defaults)];
- const enums={mode:['clean','unique','tiktok'],tiktokSize:Object.keys(tiktok.sizes),compression:Object.keys(compression),acceleration:['auto','cpu','amd','nvidia','intel','apple'],scale:['crop','letterbox','stretch'],preset:['ultrafast','superfast','veryfast','faster','fast','medium','slow'],tone:Object.keys(tones)};
- const bools=new Set(['metadata','noise','bitrateEnabled','tailmix','intro','musicMix','musicNormalize','tailNoMusic','flip','verifyResults','signalChange']),texts={country:2,nameTag:32};
+ const settingKeys=['mode','tiktokBitrate','tiktokSize','compression','acceleration','country','metadata','formats','scale','resolution','quality','crf','preset','threads','noise','bitrateEnabled','bitrate','tailmix','intro','introSeconds','musicMix','musicNormalize','tailNoMusic','videoVolume','tailSeconds','fade','copies','uniqueNoise','hue','saturation','contrast','brightness','speed','flip','jpeg','zoom','rotate','blur','pitch','nameTag',...Object.keys(defaults)];
+ const enums={mode:['clean','unique','tiktok'],tiktokSize:Object.keys(tiktok.sizes),compression:Object.keys(compression),acceleration:['auto','cpu','amd','nvidia','intel','apple'],scale:['crop','letterbox','blur','stretch'],resolution:[720,1080,2160],preset:['ultrafast','superfast','veryfast','faster','fast','medium','slow'],tone:Object.keys(tones)};
+ const bools=new Set(['metadata','noise','quality','bitrateEnabled','tailmix','intro','musicMix','musicNormalize','tailNoMusic','flip','verifyResults','signalChange']),texts={country:2,nameTag:32};
  const idRe=/^[a-zA-Z0-9_-]{1,100}$/;
  function presetSettings(s){const out={};for(const k of settingKeys)if(s&&Object.hasOwn(s,k))out[k]=k==='formats'?[...s[k]]:s[k];return out;}
  function cleanName(name){const n=String(name??'').replace(/[\x00-\x1f]/g,'').replace(/\s+/g,' ').trim();if(!n)throw Error('Введите название пресета.');if(n.length>60)throw Error('Название пресета — до 60 символов.');return n;}

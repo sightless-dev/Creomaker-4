@@ -6,6 +6,7 @@ const Profiles=require('../shared/creo-profiles.js');
 const {bundledLibrary,ensureUserLibrary,userGroups,userFolderFor}=require('./creo-library.cjs');
 const Updater=require('./creo-updater.cjs');
 const AssetsManager=require('./creo-assets-manager.cjs');
+const {Overlays,Waves,Proxies}=require('./creo-studio.cjs');
 const mime={'.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.flac':'audio/flac','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.bmp':'image/bmp','.tiff':'image/tiff'};
 const validId=v=>typeof v==='string'&&/^[\p{L}\p{N}._-]{1,140}$/u.test(v)&&!v.includes('..')&&path.basename(v)===v;
 // Folder names follow the modes as the interface names them and end with the local date and time,
@@ -53,7 +54,11 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
  }
  async function probeFor(file,kind){const probe=await engine.probe(file);if(['inputs','tails','intros'].includes(kind)&&!probe.width||['music','tailMusic'].includes(kind)&&!probe.audio)throw Error('В файле нет нужного видео или аудио потока.');return probe;}
  function ensureFile(m){if(isMissing(m))throw Error('Файл «'+m.name+'» не найден: '+m.path+'. Его переместили, переименовали или удалили. Укажите файл заново.');return m;}
- const engine=providedEngine||new Engine(root),media=new Map(),jobs=new Map(),tokens=new Map(),clients=new Set(),reservedJobs=new Set();let active=null,starting=false,queue=[],previewBusy=false,importCount=0,writeChain=Promise.resolve();
+ const engine=providedEngine||new Engine(root);
+ // Measurements and finished parts (tails, intros, unchanged clips) survive a restart in the data folder.
+ engine.dataDir||=dir;engine.cacheDir||=path.join(dir,'cache');
+ const overlays=new Overlays(path.join(dir,'overlays')),waves=new Waves(engine,path.join(dir,'cache','waves')),proxies=new Proxies(engine,path.join(dir,'cache','proxy'));
+ const media=new Map(),jobs=new Map(),tokens=new Map(),clients=new Set(),reservedJobs=new Set();let active=null,starting=false,queue=[],importCount=0,writeChain=Promise.resolve();
  const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value));};
  const atomic=(file,value)=>{
   writeChain=writeChain.catch(()=>{}).then(async()=>{
@@ -142,6 +147,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   await scanDir(history);
   await scanDir(results,true);
   if(path.resolve(results)!==path.resolve(defaultResults))await scanDir(defaultResults,true);
+  for(const store of [overlays,waves])store.prune().catch(()=>{});
  })();
  function openInFileManager(folder){
   const command={win32:'explorer.exe',darwin:'/usr/bin/open'}[process.platform]||'xdg-open';
@@ -151,7 +157,8 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
    child.once('spawn',()=>{child.unref();resolve();});
   });
  }
- async function body(req){let data='';for await(const chunk of req){data+=chunk;if(data.length>2000000)throw Error('Запрос слишком большой.');}try{return JSON.parse(data||'{}')}catch{throw Error('Некорректный JSON.')}}
+ async function bytes(req,limit){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>limit)throw Error('Запрос слишком большой.');chunks.push(chunk);}return Buffer.concat(chunks);}
+ async function body(req){const data=(await bytes(req,4e6)).toString('utf8');try{return JSON.parse(data||'{}')}catch{throw Error('Некорректный JSON.')}}
  function resolveMedia(id){if(!validId(id)||!media.has(id))throw Error('Файл не найден в библиотеке.');return media.get(id);}
  function authorize(req,url){const token=req.headers['x-creo-token']||url.searchParams.get('token');if(!tokens.has(token))return false;return true;}
  async function serve(req,res,file,download){const stat=await fsp.stat(file),headers={'Content-Type':mime[path.extname(file).toLowerCase()]||'application/octet-stream','Accept-Ranges':'bytes','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
@@ -162,12 +169,12 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
  }
  function startJob(job,request,folder){
    const ctrl=new AbortController();active={id:job.id,ctrl};job.status='running';job.label='Запуск';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
-   engine.process(request,resolveMedia,folder,{signal:ctrl.signal,reportDir:stateDir(job),onUpdate:u=>{job.progress=Math.max(job.progress,u.progress);if(u.total)job.total=u.total;const completedFile=u.outputs.length>job.outputs.length;const checkChanged=u.outputs.some(output=>verifiedStates.get(output.name)!==output.verification?.status);for(const output of u.outputs)verifiedStates.set(output.name,output.verification?.status);job.outputs=u.outputs;if(completedFile||checkChanged)persistJob(structuredClone(job)).catch(e=>{job.error='Не удалось записать историю: '+e.message;ctrl.abort();});job.label=u.label;if(lastLog!==u.label){job.logs.push({time:new Date().toISOString(),text:u.label});job.logs=job.logs.slice(-250);lastLog=u.label;}if(Date.now()-last>300){last=Date.now();broadcast(job);}}})
+   engine.process(request,resolveMedia,folder,{signal:ctrl.signal,reportDir:stateDir(job),resolveOverlay:id=>overlays.resolve(id),onUpdate:u=>{job.progress=Math.max(job.progress,u.progress);if(u.total)job.total=u.total;const completedFile=u.outputs.length>job.outputs.length;const checkChanged=u.outputs.some(output=>verifiedStates.get(output.name)!==output.verification?.status);for(const output of u.outputs)verifiedStates.set(output.name,output.verification?.status);job.outputs=u.outputs;if(completedFile||checkChanged)persistJob(structuredClone(job)).catch(e=>{job.error='Не удалось записать историю: '+e.message;ctrl.abort();});job.label=u.label;if(lastLog!==u.label){job.logs.push({time:new Date().toISOString(),text:u.label});job.logs=job.logs.slice(-250);lastLog=u.label;}if(Date.now()-last>300){last=Date.now();broadcast(job);}}})
    .then(outputs=>{job.outputs=outputs;job.status='completed';job.progress=1;const warnings=outputs.filter(output=>['warning','unavailable'].includes(output.verification?.status)).length;job.label=warnings?'Файлы сохранены. Проверка с замечаниями · '+warnings:'Готово. Все файлы сохранены локально.';})
    .catch(e=>{job.status=ctrl.signal.aborted&&!job.error?'cancelled':'failed';job.error=job.error||e.message;job.label=job.status==='cancelled'?'Остановлено. Завершённые файлы сохранены.':'Обработка завершилась с ошибкой. Готовые файлы сохранены.';job.logs.push({time:new Date().toISOString(),text:job.label});})
    .finally(async()=>{active=null;await persistJob(job).catch(()=>{});broadcast(job);drain();});
  }
- function drain(){if(active||starting||previewBusy||!queue.length)return;const next=queue.shift();startJob(next.job,next.request,next.folder);persistJob(next.job).catch(()=>{});for(const q of queue)broadcast(q.job);}
+ function drain(){if(active||starting||!queue.length)return;const next=queue.shift();startJob(next.job,next.request,next.folder);persistJob(next.job).catch(()=>{});for(const q of queue)broadcast(q.job);}
  /* UI files that may be newer than the running server.cjs. After an in-app update only src/ is hot-reloaded;
     server.cjs (and its static file list) stays the old one until the app restarts. This module is reloaded,
     so it serves any UI stylesheet/script/page the old list does not know — otherwise new UI files 404 and
@@ -268,7 +275,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     return true;
    }
    if(route==='library'&&req.method==='GET'){await refreshLibrary();json(res,200,[...media.values()].filter(item=>item.builtin).map(publicMedia));return true;}
-   if(route==='hardware'&&req.method==='GET'){json(res,200,await engine.hardware());return true;}
+   if(route==='hardware'&&req.method==='GET'){json(res,200,await engine.hardware({refresh:url.searchParams.get('refresh')==='1'&&!active}));return true;}
    if(route==='upload'&&req.method==='POST'){
     if(importCount>=2){json(res,429,{error:'Дождитесь завершения предыдущей загрузки.'});return true;}
     const kind=url.searchParams.get('kind'),name=path.basename(url.searchParams.get('name')||'').replace(/[\x00-\x1f]/g,''),ext=path.extname(name).toLowerCase();
@@ -311,18 +318,22 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
    if(route==='probe'&&req.method==='POST'){const r=await body(req),m=ensureFile(resolveMedia(r.id));m.probe=await engine.probe(m.path);json(res,200,m.probe);return true;}
    if(route==='media'&&['GET','HEAD'].includes(req.method)){await serve(req,res,ensureFile(resolveMedia(url.searchParams.get('id'))).path);return true;}
    if(route==='preview'&&req.method==='POST'){
-    if(previewBusy||active||starting)throw Error('Обработка занята. Предпросмотр доступен после завершения текущей операции.');previewBusy=true;const ctrl=new AbortController();res.on('close',()=>{if(!res.writableEnded)ctrl.abort()});
-    try{const r=await body(req),m=ensureFile(resolveMedia(r.id)),s=config(r.settings),id=crypto.randomUUID(),file=path.join(previews,id+'.jpg');
-     if(r.timeline)await engine.timeline(m.path,s,file,ctrl.signal);else if(r.source)await engine.sourceFrame(m.path,file,Number(r.time)||0,ctrl.signal);else await engine.preview(m.path,s,r.edit,file,Number(r.time)||0,ctrl.signal);
-     const old=await Promise.all((await fsp.readdir(previews)).filter(n=>/^[\da-f-]+\.jpg$/.test(n)&&n!==id+'.jpg').map(async name=>({name,time:(await fsp.stat(path.join(previews,name))).mtimeMs})));old.sort((a,b)=>b.time-a.time);for(const entry of old.slice(49))await fsp.unlink(path.join(previews,entry.name)).catch(()=>{});
-     json(res,200,{id});
-    }finally{previewBusy=false;drain();}return true;
+    // Stills are one short FFmpeg run each, so they also work while an export is running.
+    const ctrl=new AbortController();res.on('close',()=>{if(!res.writableEnded)ctrl.abort()});
+    const r=await body(req),m=ensureFile(resolveMedia(r.id)),s=config(r.settings),id=crypto.randomUUID(),file=path.join(previews,id+'.jpg');
+    if(r.timeline)await engine.timeline(m.path,s,file,ctrl.signal);else if(r.source)await engine.sourceFrame(m.path,file,Number(r.time)||0,ctrl.signal);else await engine.preview(m.path,s,r.edit,file,Number(r.time)||0,ctrl.signal);
+    const old=await Promise.all((await fsp.readdir(previews)).filter(n=>/^[\da-f-]+\.jpg$/.test(n)&&n!==id+'.jpg').map(async name=>({name,time:(await fsp.stat(path.join(previews,name))).mtimeMs})));old.sort((a,b)=>b.time-a.time);for(const entry of old.slice(49))await fsp.unlink(path.join(previews,entry.name)).catch(()=>{});
+    json(res,200,{id});return true;
    }
+   if(route==='overlay'&&req.method==='POST'){json(res,201,{id:await overlays.put(await bytes(req,24e6))});return true;}
+   if(route==='waveform'&&req.method==='GET'){json(res,200,await waves.get(ensureFile(resolveMedia(url.searchParams.get('id'))).path));return true;}
+   if(route==='proxy'&&req.method==='POST'){json(res,200,await proxies.ensure(ensureFile(resolveMedia((await body(req)).id)).path));return true;}
+   if(route==='proxy'&&['GET','HEAD'].includes(req.method)){await serve(req,res,await proxies.resolve(ensureFile(resolveMedia(url.searchParams.get('id'))).path));return true;}
    if(route==='preview-image'&&['GET','HEAD'].includes(req.method)){const id=url.searchParams.get('id');if(!validId(id))throw Error('Неверное превью.');await serve(req,res,path.join(previews,id+'.jpg'));return true;}
    if(route==='jobs'&&req.method==='POST'){
     // Without ?queue=1 the single-job reservation is unchanged: a second concurrent start is rejected before reading the body.
     const wantsQueue=url.searchParams.get('queue')==='1';
-    if(previewBusy||!wantsQueue&&(active||starting))throw Error('Дождитесь текущей обработки или добавьте задачу в очередь.');
+    if(!wantsQueue&&(active||starting))throw Error('Дождитесь текущей обработки или добавьте задачу в очередь.');
     if(wantsQueue&&queue.length+reservedJobs.size>=20)throw Error('В очереди уже 20 задач. Дождитесь их выполнения.');
     if(!wantsQueue)starting=true;
     try{const request=await body(req);delete request.queue;request.settings=config(request.settings);
@@ -363,7 +374,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
      }
      const tiktok=s.mode==='tiktok';
      const job={id,status:'running',progress:0,label:'Запуск',logs:[],outputs:[],createdAt:new Date().toISOString(),mode:s.mode,total:ids.length*(s.mode==='clean'?s.formats.length:tiktok?1:s.copies),
-      sources:resolvedInputs.map(m=>({id:m.id,name:m.name})),summary:{mode:s.mode,formats:s.mode==='clean'?s.formats:[],copies:s.mode==='unique'?s.copies:0,scale:s.scale,tailmix:s.mode==='clean'&&s.tailmix,intro:s.mode==='clean'&&s.intro,music:Boolean(!tiktok&&s.musicMix&&request.music?.length),nameTag:s.nameTag,preset:request.presetName||'',...(tiktok?{bitrate:s.tiktokBitrate,size:s.tiktokSize}:{})}};
+      sources:resolvedInputs.map(m=>({id:m.id,name:m.name})),summary:{mode:s.mode,formats:s.mode==='clean'?s.formats:[],...(s.mode==='clean'?{resolution:s.resolution}:{}),copies:s.mode==='unique'?s.copies:0,scale:s.scale,tailmix:s.mode==='clean'&&s.tailmix,intro:s.mode==='clean'&&s.intro,music:Boolean(!tiktok&&s.musicMix&&request.music?.length),nameTag:s.nameTag,preset:request.presetName||'',...(tiktok?{bitrate:s.tiktokBitrate,size:s.tiktokSize}:{})}};
      if(note)job.logs.push({time:new Date().toISOString(),text:note});
      const folder=path.resolve(root,id);job.outputDir=folder;
      const queued=wantsQueue||created.length>0;
@@ -382,7 +393,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     drain();
     json(res,202,{...publicJob(created[0]),split:created.length});return true;}finally{if(!wantsQueue)starting=false;drain();}
    }
-   if(route==='validate-project'&&req.method==='POST'){const w=await body(req);w.settings=config(w.settings);if(!Array.isArray(w.selected)||w.selected.length>200||!w.edits||typeof w.edits!=='object')throw Error('Некорректный проект.');for(const id of w.selected)if(resolveMedia(id).kind!=='inputs')throw Error('Неверный исходник.');if(w.intros==null)w.intros=[];for(const key of ['tails','intros','music','tailMusic']){if(!Array.isArray(w[key])||w[key].length>100)throw Error('Неверная группа '+key);for(const v of w[key]){const ids=['tails','intros'].includes(key);if(resolveMedia(ids?v:v.id).kind!==key)throw Error('Неверная группа медиа.');if(!ids&&(!Number.isFinite(v.volume)||v.volume<0||v.volume>200))throw Error('Неверная громкость.');}}const edits={};for(const [id,e]of Object.entries(w.edits)){const m=resolveMedia(id);if(m.kind!=='inputs')throw Error('Неверный исходник монтажа.');const p=await engine.probe(m.path);edits[id]={...editConfig(e,p.duration),time:Math.max(0,Math.min(p.duration,Number(e.time)||0))};}const {presets:userPresets,dropped}=Profiles.normalizePresets(w.userPresets);for(const p of userPresets){try{config({...w.settings,...p.settings});}catch(e){throw Error('Пресет «'+p.name+'»: '+e.message);}}json(res,200,{settings:w.settings,selected:w.selected,tails:w.tails,intros:w.intros,music:w.music,tailMusic:w.tailMusic,edits,userPresets,droppedPresets:dropped});return true;}
+   if(route==='validate-project'&&req.method==='POST'){const w=await body(req);w.settings=config(w.settings);if(!Array.isArray(w.selected)||w.selected.length>200||!w.edits||typeof w.edits!=='object')throw Error('Некорректный проект.');for(const id of w.selected)if(resolveMedia(id).kind!=='inputs')throw Error('Неверный исходник.');if(w.intros==null)w.intros=[];for(const key of ['tails','intros','music','tailMusic']){if(!Array.isArray(w[key])||w[key].length>100)throw Error('Неверная группа '+key);for(const v of w[key]){const ids=['tails','intros'].includes(key);if(resolveMedia(ids?v:v.id).kind!==key)throw Error('Неверная группа медиа.');if(!ids&&(!Number.isFinite(v.volume)||v.volume<0||v.volume>200))throw Error('Неверная громкость.');}}const edits={};for(const [id,e]of Object.entries(w.edits)){const m=resolveMedia(id);if(m.kind!=='inputs')throw Error('Неверный исходник монтажа.');const p=await engine.probe(m.path);const {pieces,overlays:_,...checked}=editConfig(e,p.duration);edits[id]={...checked,...(e.segments?.length?{segments:pieces}:{}),...(Array.isArray(e.texts)?{texts:e.texts.slice(0,20)}:{}),time:Math.max(0,Math.min(p.duration,Number(e.time)||0))};}const {presets:userPresets,dropped}=Profiles.normalizePresets(w.userPresets);for(const p of userPresets){try{config({...w.settings,...p.settings});}catch(e){throw Error('Пресет «'+p.name+'»: '+e.message);}}json(res,200,{settings:w.settings,selected:w.selected,tails:w.tails,intros:w.intros,music:w.music,tailMusic:w.tailMusic,edits,userPresets,droppedPresets:dropped});return true;}
    if(route==='job-request'&&req.method==='GET'){const j=jobs.get(url.searchParams.get('id'));if(!j)throw Error('Задача не найдена.');const request=JSON.parse(await fsp.readFile(path.join(stateDir(j),'request.json'),'utf8'));delete request.queue;json(res,200,request);return true;}
    if(route==='cancel'&&req.method==='POST'){const r=await body(req);if(active?.id===r.id)active.ctrl.abort();else{const i=queue.findIndex(q=>q.job.id===r.id);if(i>=0){const [{job}]=queue.splice(i,1);job.status='cancelled';job.label='Убрана из очереди до запуска.';job.logs.push({time:new Date().toISOString(),text:job.label});await persistJob(job).catch(()=>{});broadcast(job);for(const q of queue)broadcast(q.job);}}json(res,200,{ok:true});return true;}
    if(route==='clear-jobs'&&req.method==='POST'){
