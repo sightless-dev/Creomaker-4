@@ -1,7 +1,7 @@
 // The export pipeline of «Подготовка»: parallel chunks, montage pieces, cache, texts, colours. Real FFmpeg.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {spawn}=require('node:child_process');
-const {Engine}=require('../src/server/creo-engine.cjs'),F=require('../src/server/creo-filters.cjs'),R=require('../src/server/creo-render.cjs'),T=require('../src/shared/creo-timeline.js');
+const {Engine}=require('../src/server/creo-engine.cjs'),F=require('../src/server/creo-filters.cjs'),R=require('../src/server/creo-render.cjs'),T=require('../src/shared/creo-timeline.js'),P=require('../src/shared/creo-profiles.js');
 const root=path.resolve(__dirname,'..');
 const LEVELS=50,STEP=4; // every source frame has its own grey level, so a decoded frame tells its number (mod 50)
 
@@ -71,6 +71,37 @@ test('Actual FFmpeg: picture and sound stay together through intro, pieces and t
  }finally{await x.done();}
 });
 
+test('Actual FFmpeg: sound stays under the picture when speed and pitch change',{timeout:120000},async()=>{
+ const x=await setup('lips');
+ // Start of every beep in ms, compared with the moment where the montage puts that second of the source.
+ const offsets=async(file,speed)=>{const pcm=await pipe(x.engine,['-i',file,'-vn','-ac','1','-ar','8000','-f','f32le','pipe:1']),starts=[];let last=-1e9;
+  for(let i=0;i<pcm.length/4;i++)if(Math.abs(pcm.readFloatLE(i*4))>.12){if(i-last>1600)starts.push(i/8000);last=i;}
+  return starts.map((t,i)=>Math.round((t-i/speed)*1000));};
+ try{
+  const clip=path.join(x.dir,'clip.mp4');await x.counter(clip,30,5);x.add('clip',clip);
+  const render=async(name,settings,edit={})=>{const out=await x.engine.process({settings:{...plain,...settings},inputs:['clip'],tails:['clip'],edits:{clip:edit}},x.resolve,path.join(x.dir,name));return path.join(x.dir,name,out[0].name);};
+  const late=async(name,file,speed,count)=>{const list=(await offsets(file,speed)).slice(0,count);assert.equal(list.length,count,name+': '+list);assert.ok(list.every(ms=>Math.abs(ms)<=16),name+' · ms: '+list);};
+  await late('pitch',await render('pitch',{signalChange:true,signalPitch:5,tailmix:true,tailSeconds:5,fade:0}),1,10);
+  await late('fast piece',await render('fast',{signalChange:true,signalPitch:2,tailmix:true,tailSeconds:2,fade:0},{segments:[{start:0,end:5,speed:1.25}]}),1.25,5);
+  await late('variant',await render('variant',{mode:'unique',copies:1,speed:0,pitch:10,signalChange:true,signalPitch:3}),1,5);
+ }finally{await x.done();}
+});
+
+test('Actual FFmpeg: stretched pixels come out in the right shape, camera files are accepted',{timeout:120000},async()=>{
+ const x=await setup('pixels');
+ try{
+  // 160 × 240 stored pixels shown as 320 × 240, with a box that is square on the screen.
+  const clip=path.join(x.dir,'CAMERA.MTS');await x.engine.run('ffmpeg',['-y','-f','lavfi','-i','color=black:s=160x240:r=30:d=1,drawbox=x=60:y=80:w=40:h=80:color=white:t=fill,setsar=2','-c:v','libx264','-preset','ultrafast','-crf','4','-pix_fmt','yuv420p',clip]);x.add('a',clip);
+  const probe=await x.engine.probe(clip);assert.deepEqual([probe.displayWidth,probe.displayHeight,probe.frameWidth,probe.frameHeight],[320,240,160,240]);
+  const box=async(name,settings)=>{const [out]=await x.engine.process({settings:{...plain,...settings},inputs:['a']},x.resolve,path.join(x.dir,name)),file=path.join(x.dir,name,out.name);
+   const {width,height}=await x.engine.probe(file),frame=await pipe(x.engine,['-i',file,'-frames:v','1','-pix_fmt','gray','-f','rawvideo','pipe:1']);
+   const row=frame.subarray(width*(height>>1),width*((height>>1)+1)),bright=[...row].filter(v=>v>128).length,tall=Array.from({length:height},(_,y)=>frame[y*width+(width>>1)]).filter(v=>v>128).length;return {size:width+'x'+height,bright,tall};};
+  for(const [name,settings,size,side] of [['crop',{},'960x720',240],['blur',{formats:['1:1'],scale:'blur'},'720x720',180],['variant',{mode:'unique',copies:1,uniqueNoise:0,rotate:0,zoom:0,blur:0,flip:false},'320x240',80],['tiktok',{mode:'tiktok',tiktokBitrate:4000},'320x240',80]]){
+   const got=await box(name,settings);assert.equal(got.size,size,name);assert.ok(Math.abs(got.bright-side)<=4&&Math.abs(got.tall-side)<=4,name+': '+JSON.stringify(got));}
+  assert.ok(P.accepts('inputs','A.MTS')&&P.accepts('music','a.OPUS')&&!P.accepts('tails','a.jpg')&&!P.accepts('inputs','notes.txt'));
+ }finally{await x.done();}
+});
+
 test('Actual FFmpeg: a second export reuses parts, one broken file does not stop the others',{timeout:120000},async()=>{
  const x=await setup('cache');
  try{
@@ -137,6 +168,6 @@ test('slots, chunks and rates are chosen from the computer and the clip',()=>{
  assert.equal(chunks.reduce((n,c)=>n+c.frames,0),150);assert.ok(chunks.at(-1).frames>=60,'the fade fits into the last chunk');assert.equal(chunks.flatMap(c=>c.parts).filter(p=>p.index===1).reduce((n,p)=>n+p.frames,0),60);
  assert.deepEqual([59.94,50,23.976,29.97,28.4,15,119.9,48].map(frameRate=>F.outputRate({},{frameRate})),[30,25,24,30,30,30,30,24]);
  assert.deepEqual([59.94,240,30].map(frameRate=>F.outputRate({quality:true},{frameRate})),[60,60,30]);assert.equal(F.outputRate({outputFps:25},{frameRate:30}),25);
- assert.deepEqual(F.tempo(4),['atempo=2','atempo=2']);assert.deepEqual(F.tempo(.25),['atempo=0.5','atempo=0.5']);assert.deepEqual(F.tempo(1),[]);
+ const tempos=speed=>F.tempo(speed).map(step=>/atempo=([\d.]+)/.exec(step)[1]);assert.deepEqual(tempos(4),['2','2']);assert.deepEqual(tempos(.25),['0.5','0.5']);assert.deepEqual(tempos(1),[]);
  assert.throws(()=>F.editConfig({segments:[{start:2,end:2}]},5));assert.throws(()=>F.editConfig({segments:Array(61).fill({start:0,end:1})},5));assert.throws(()=>F.editConfig({frame:{zoom:9}},5));assert.throws(()=>F.editConfig({overlays:{'9:16':[{image:'../x'}]}},5));
 });

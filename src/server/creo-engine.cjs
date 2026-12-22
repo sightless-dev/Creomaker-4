@@ -6,12 +6,10 @@ const {accessSync,constants,statSync}=require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
-const videoExts = ['.mp4','.mov','.avi','.mkv','.webm'];
-const imageExts = ['.jpg','.jpeg','.png','.webp','.bmp','.tiff'];
-const audioExts = ['.mp3','.wav','.aac','.m4a','.ogg','.flac'];
 const presets = ['ultrafast','superfast','veryfast','faster','fast','medium','slow'];
 const M=require('../shared/media-metadata.js');
 const P=require('../shared/creo-profiles.js');
+const [videoExts,imageExts,audioExts]=['video','image','audio'].map(type=>P.fileTypes[type].map(ext=>'.'+ext));
 const T=require('../shared/creo-timeline.js');
 const Filters=require('./creo-filters.cjs');
 const Encoders=require('./creo-encoders.cjs');
@@ -106,12 +104,15 @@ class Engine {
     if (!image && (!duration || !Number.isFinite(duration))) throw Error('Не удалось определить длительность медиа.');
     const rate = String(video?.avg_frame_rate || video?.r_frame_rate || '0/1').split('/').map(Number);
     const rotation = Number(video?.side_data_list?.find(item => item.rotation != null)?.rotation || 0);
-    const sideways = Math.abs(rotation % 180) === 90;
+    const sideways = Math.abs(rotation % 180) === 90, turn = (w, h) => sideways ? [h, w] : [w, h];
+    // Non-square pixels (HDV, DVD, some screen recorders) are widened, as players do; under 1 % is only rounding.
+    const [pw, ph] = String(video?.sample_aspect_ratio || '').split(':').map(Number), aspect = !image && pw > 0 && ph > 0 && Math.abs(pw / ph - 1) > .01 ? pw / ph : 1;
+    const width = video?.width || 0, height = video?.height || 0;
+    const [frameWidth, frameHeight] = turn(width, height), [displayWidth, displayHeight] = turn(Math.round(width * Math.max(1, aspect)), Math.round(height * Math.max(1, 1 / aspect)));
     const result = {
-      width: video?.width || 0, height: video?.height || 0,
-      rotation: ((rotation % 360) + 360) % 360,
-      displayWidth: sideways ? video.height : video?.width || 0,
-      displayHeight: sideways ? video.width : video?.height || 0,
+      width, height, rotation: ((rotation % 360) + 360) % 360,
+      frameWidth, frameHeight,     // decoded pixels, upright
+      displayWidth, displayHeight, // what a player shows
       audio: Boolean(audio), duration, image, videoIndex:video?.index, audioIndex:audio?.index,
       videoDuration: Number(video?.duration) || duration,
       frameRate: rate[1] && rate[0] ? rate[0] / rate[1] : null,
@@ -277,7 +278,7 @@ class Engine {
       const probe=await this.probe(input.path,signal);
       if(!probe.width||probe.image||!Number.isInteger(probe.videoIndex))throw Error('нет видеодорожки');
       const dw=probe.displayWidth||probe.width,dh=probe.displayHeight||probe.height,[w,h]=P.tiktokFrame(dw,dh,s.tiktokSize);
-      const vf=[];if(w!==dw||h!==dh)vf.push('scale='+w+':'+h,'setsar=1');if(probe.frameRate>P.tiktok.maxFps+.5)vf.push('fps='+P.tiktok.maxFps);
+      const vf=[];if(w!==(probe.frameWidth||dw)||h!==(probe.frameHeight||dh))vf.push('scale='+w+':'+h,'setsar=1');if(probe.frameRate>P.tiktok.maxFps+.5)vf.push('fps='+P.tiktok.maxFps);
       // A failed encode is retried on the next encoder. The batch switches over only when that retry works,
       // so a broken source file does not move the remaining files from the GPU to the CPU.
       for(let attempt=encoderIndex;;attempt++){

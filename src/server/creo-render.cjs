@@ -317,9 +317,9 @@ async function renderClean(engine, request) {
     if (parts.length > 1) graph.push(parts.map((_, i) => `[p${i}]`).join('') + `concat=n=${parts.length}:v=1:a=0[${joined}]`);
     if (!hdr) return { source: graph, probe };
     const w = probe.displayWidth || probe.width, h = probe.displayHeight || probe.height, k = Math.min(1, scale);
-    const width = Math.round(w * k / 2) * 2, height = Math.round(h * k / 2) * 2;
-    graph.push(`[raw]${k < 1 ? `scale=${width}:${height},` : ''}${F.toneMap(plan.hdr)}[src]`);
-    return { source: graph, probe: { ...probe, displayWidth: width, displayHeight: height, colorSpace: 'bt709', colorTransfer: 'bt709', colorRange: 'tv', pixelFormat: 'yuv420p' } };
+    const width = Math.round(w * k / 2) * 2, height = Math.round(h * k / 2) * 2, resized = k < 1 && { displayWidth: width, displayHeight: height, frameWidth: width, frameHeight: height };
+    graph.push(`[raw]${resized ? `scale=${width}:${height},` : ''}${F.toneMap(plan.hdr)}[src]`);
+    return { source: graph, probe: { ...probe, ...resized, colorSpace: 'bt709', colorTransfer: 'bt709', colorRange: 'tv', pixelFormat: 'yuv420p' } };
   }
 
   const encodeChunk = async (file, chunk, encoder, abort) => {

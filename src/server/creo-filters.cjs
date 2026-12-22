@@ -104,14 +104,18 @@ function pieceVideo({ piece, from, frames, fps, probe }) {
   };
 }
 
+/** One change of tempo. atempo swallows half of its first window (1024 samples), so without the extra silence
+    before it the sound would run 23 ms ahead of the picture, and 70 ms after three changes. The rest of the silence
+    only covers the start of the filter and is cut off again. */
+const tempoStep = speed => `adelay=5120S:all=1,atempo=${f(speed)},atrim=start_sample=${Math.round(4096 / speed)},asetpts=PTS-STARTPTS`;
 /** atempo accepts 0.5…2 without skipping sound, larger changes are chained. */
 function tempo(speed) {
   const steps = [];
   let left = speed;
-  while (left > 2 + 1e-9) { steps.push('atempo=2'); left /= 2; }
-  while (left < .5 - 1e-9) { steps.push('atempo=0.5'); left /= .5; }
-  if (Math.abs(left - 1) > 1e-9) steps.push('atempo=' + f(left));
-  return steps;
+  while (left > 2 + 1e-9) { steps.push(2); left /= 2; }
+  while (left < .5 - 1e-9) { steps.push(.5); left /= .5; }
+  if (Math.abs(left - 1) > 1e-9) steps.push(left);
+  return steps.map(tempoStep);
 }
 
 /** Sound of one piece, exactly `seconds` long. Several pieces get 4 ms edges, so the joins do not click. */
@@ -155,9 +159,10 @@ function visible(rect, [w, h], [sw, sh]) {
 /** Filters for one output format, from label [from] to label [to]: framing, colour, blur zones, texts, fade. */
 function formatGraph({ from, to, id, settings, probe, edit, size, seed = {}, overlays = [], fade = null, preview = false }) {
   const [w, h] = size, source = [probe.displayWidth || probe.width, probe.displayHeight || probe.height], graph = [];
+  const pixels = [probe.frameWidth || source[0], probe.frameHeight || source[1]]; // differ from `source` when pixels are not square
   const colours = colourPlan(probe), options = colours.hdr && settings.toneMap ? '' : scaleColours(colours);
   const rect = T.placement({ scale: settings.scale, source, out: size, frame: edit.frame, crop: settings.signalChange ? settings.signalCrop : 0 });
-  const cut = visible(rect, size, source), chain = [];
+  const cut = visible(rect, size, pixels), chain = [];
   const resize = (part, target) => {
     if (part.crop) chain.push(part.crop);
     if (options || part.size[0] !== target[0] || part.size[1] !== target[1]) chain.push(`scale=${target[0]}:${target[1]}${options}`);
@@ -167,7 +172,7 @@ function formatGraph({ from, to, id, settings, probe, edit, size, seed = {}, ove
   if (settings.scale === 'blur' && (cut.w < w || cut.h < h)) {
     // Background: the same picture over the whole frame, blurred at a twelfth of the size (cheap and smooth).
     const small = [Math.max(16, evenRound(w / 12)), Math.max(16, evenRound(h / 12))];
-    const back = visible(T.placement({ scale: 'crop', source, out: size }), size, source);
+    const back = visible(T.placement({ scale: 'crop', source, out: size }), size, pixels);
     resize(cut, [cut.w, cut.h]);
     graph.push(`[${from}]split=2[${id}b][${id}f]`,
       `[${id}b]${back.crop ? back.crop + ',' : ''}scale=${small[0]}:${small[1]}${options},gblur=sigma=${f(Math.min(...small) / 22)}:steps=2,eq=brightness=-0.06:saturation=1.1,scale=${w}:${h},setsar=1[${id}back]`,
@@ -225,7 +230,7 @@ function uniqueFilter(s,image,seed) {
   if(!image&&s.outputFps)parts.push('fps='+s.outputFps);
   if(!image)parts.push('scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1');
   const pitch=s.pitch?rand(1-s.pitch/100,1+s.pitch/100):1;
-  const audio=`aresample=44100,atempo=${f(speed)},asetrate=44100*${f(pitch)},aresample=44100,atempo=${f(1/pitch)}`;
+  const audio=['aresample=44100',...tempo(speed),`asetrate=44100*${f(pitch)}`,'aresample=44100',...tempo(1/pitch)].join(',');
   return {video:parts.join(',')||'null',audio,speed};
 }
 
@@ -238,7 +243,7 @@ function processingSettings(settings, probe) {
 function compositionFilter(settings, width, height) {
   if (!settings.signalChange || !settings.signalCrop) return 'null';
   const ratio = 1 - settings.signalCrop * 2 / 100;
-  return `crop=trunc(iw*${f(ratio)}/2)*2:trunc(ih*${f(ratio)}/2)*2,scale=${width}:${height}`;
+  return `crop=trunc(iw*${f(ratio)}/2)*2:trunc(ih*${f(ratio)}/2)*2,scale=${width}:${height},setsar=1`;
 }
 
 /* Gain for the source video's own sound (100% = unchanged). Applied only to the main clip, never to intros or tails. */
@@ -267,14 +272,16 @@ function musicSpan(settings, duration, tailSeconds, fade) {
 function audioSignalFilter(settings) {
   if (!settings.signalChange) return 'anull';
   const ratio = 1 + settings.signalPitch / 100;
-  return `asetrate=44100*${f(ratio)},aresample=44100,atempo=${f(1 / ratio)},volume=${f(settings.signalLevel / 100)}`;
+  return [`asetrate=44100*${f(ratio)}`, 'aresample=44100', ...tempo(1 / ratio), `volume=${f(settings.signalLevel / 100)}`].join(',');
 }
 
 function variantFilter(settings, probe, seed) {
   const filter = uniqueFilter(settings, probe.image, seed);
   if (!probe.image) {
+    const w = Math.max(2, probe.displayWidth - probe.displayWidth % 2), h = Math.max(2, probe.displayHeight - probe.displayHeight % 2);
     filter.coreAudio = filter.audio;
-    filter.video += ',' + compositionFilter(settings, Math.max(2, probe.displayWidth - probe.displayWidth % 2), Math.max(2, probe.displayHeight - probe.displayHeight % 2));
+    if (probe.frameWidth && (probe.frameWidth !== probe.displayWidth || probe.frameHeight !== probe.displayHeight)) filter.video = `scale=${w}:${h},setsar=1,` + filter.video;
+    filter.video += ',' + compositionFilter(settings, w, h);
     filter.audio += ',' + audioSignalFilter(settings);
   }
   return filter;

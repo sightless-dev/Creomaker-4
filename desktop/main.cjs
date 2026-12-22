@@ -21,7 +21,7 @@ const CODE_ENTRIES = ['public', 'src', 'tests', 'server.cjs', 'package.json', 'R
 const BASE_PORT = Number(process.env.CREOMAKER_DESKTOP_PORT || 4291);
 const SELFTEST_DIR = process.env.CREOMAKER_SELFTEST || '';
 const isMac = process.platform === 'darwin';
-const MEDIA = /\.(mp4|mov|avi|mkv|webm|jpe?g|png|webp|bmp|tiff)$/i;
+const MEDIA = /\.(mp4|mov|m4v|mkv|webm|avi|mts|m2ts|ts|mpe?g|wmv|flv|3gp|jpe?g|png|webp|bmp|tiff?)$/i; // as in src/shared/creo-profiles.js
 
 // Keep desktop data separate from the browser build (which uses "CreoMaker" on macOS).
 app.setName('CreoMaker');

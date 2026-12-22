@@ -42,7 +42,17 @@
 
  /* ---------- Formats and output names (the engine uses the same functions) ---------- */
  const formats={'9:16':[720,1280],'16:9':[1280,720],'1:1':[720,720],'4:5':[720,900],'4:3':[960,720]};
- const imageRe=/\.(png|jpe?g|webp|bmp|tiff)$/i;
+ /* File types the app opens: one list for the server, the pickers and the drop zone. FFmpeg reads all of them; clips the
+    window itself cannot play (cameras' MTS, old WMV…) get a light copy for viewing. */
+ const fileTypes={
+  video:['mp4','mov','m4v','mkv','webm','avi','mts','m2ts','ts','mpg','mpeg','wmv','flv','3gp'],
+  image:['jpg','jpeg','png','webp','bmp','tiff','tif'],
+  audio:['mp3','wav','m4a','aac','ogg','opus','flac','wma','aif','aiff']
+ };
+ const extensionOf=name=>/\.([^.\\/]+)$/.exec(String(name||''))?.[1].toLowerCase()||'';
+ /** Extensions of a library section: clips and photos, tails and intros, music. */
+ const typesFor=kind=>kind==='inputs'?[...fileTypes.video,...fileTypes.image]:kind==='tails'||kind==='intros'?fileTypes.video:fileTypes.audio;
+ const accepts=(kind,name)=>typesFor(kind).includes(extensionOf(name));
  const extOf=name=>{const m=/\.[^.\/]+$/.exec(String(name||''));return m?m[0].toLowerCase():'';};
  function safeBase(name){const n=String(name||''),e=extOf(n);return (e?n.slice(0,-e.length):n).replace(/[^\p{L}\p{N}._-]/gu,'_').slice(0,80)||'media';}
  function safeTag(tag){return String(tag||'').trim().replace(/[^\p{L}\p{N}_-]/gu,'_').replace(/_+/g,'_').replace(/^_|_$/g,'').slice(0,32);}
@@ -51,7 +61,7 @@
   const ext=mode==='unique'&&image?extOf(name):'.mp4',t=safeTag(tag);
   return String(index+1).padStart(3,'0')+'_'+safeBase(name)+(t?'_'+t:'')+'_'+(mode==='clean'?String(target).replace(':','_'):mode==='tiktok'?'tiktok':'u'+target)+ext;
  }
- const isImage=m=>!!(m&&(m.image||m.probe?.image||imageRe.test(m.name||'')));
+ const isImage=m=>!!(m&&(m.image||m.probe?.image||fileTypes.image.includes(extensionOf(m.name))));
 
  /* ---------- Batch dry plan ---------- */
  /** inputs: [{id,name,image?,duration?}] in batch order. Returns exactly what a job with these settings would create. */
@@ -162,6 +172,6 @@
   };
  }
 
- return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
+ return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,fileTypes,typesFor,accepts,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
 });
 

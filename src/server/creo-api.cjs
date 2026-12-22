@@ -7,7 +7,7 @@ const {bundledLibrary,ensureUserLibrary,userGroups,userFolderFor}=require('./cre
 const Updater=require('./creo-updater.cjs');
 const AssetsManager=require('./creo-assets-manager.cjs');
 const {Overlays,Waves,Proxies}=require('./creo-studio.cjs');
-const mime={'.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.flac':'audio/flac','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.bmp':'image/bmp','.tiff':'image/tiff'};
+const mime={'.mp4':'video/mp4','.m4v':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mts':'video/mp2t','.m2ts':'video/mp2t','.ts':'video/mp2t','.mpg':'video/mpeg','.mpeg':'video/mpeg','.wmv':'video/x-ms-wmv','.flv':'video/x-flv','.3gp':'video/3gpp','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.opus':'audio/ogg','.flac':'audio/flac','.aif':'audio/aiff','.aiff':'audio/aiff','.wma':'audio/x-ms-wma','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.bmp':'image/bmp','.tif':'image/tiff','.tiff':'image/tiff'};
 const validId=v=>typeof v==='string'&&/^[\p{L}\p{N}._-]{1,140}$/u.test(v)&&!v.includes('..')&&path.basename(v)===v;
 // Folder names follow the modes as the interface names them and end with the local date and time,
 // e.g. «Подготовка_creo_vertical_01_и_ещё_2_2026-12-01_20-27» or «TikTok_clip_и_ещё_29_2026-12-20_19-30».

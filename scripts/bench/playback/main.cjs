@@ -8,7 +8,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const arg = (name, fallback) => { const found = process.argv.find(a => a.startsWith('--' + name)); return found ? found.split('=').slice(1).join('=') || true : fallback; };
-const root = path.resolve(__dirname, '../../..'), temp = fs.mkdtempSync(path.join(os.tmpdir(), 'creomaker-playback-')), port = 4899;
+const root = path.resolve(__dirname, '../../..'), temp = path.join(os.tmpdir(), 'creomaker-playback'), port = 4899;
+// Always the same folder, emptied at the start: Windows keeps some files busy until this process is gone.
+fs.rmSync(temp, { recursive: true, force: true });
+fs.mkdirSync(temp, { recursive: true });
 const exe = name => path.join(path.resolve(String(arg('ffmpeg'))), name + (process.platform === 'win32' ? '.exe' : ''));
 const [width, height] = String(arg('size', '1440x900')).split('x').map(Number), sleep = ms => new Promise(r => setTimeout(r, ms));
 app.setPath('userData', path.join(temp, 'electron'));

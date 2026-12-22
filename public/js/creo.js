@@ -361,8 +361,9 @@
  const localPath=file=>{if(file.localPath)return file.localPath;if(!linkFiles||!window.creoDesktop?.getPathForFile)return '';try{return window.creoDesktop.getPathForFile(file)||'';}catch{return '';}};
  const missingNote=m=>m.missing?'Файл не найден: '+(m.location||m.name)+'. Нажмите, чтобы указать его заново.':'';
  function replaceMedia(m){const i=media.findIndex(x=>x.id===m.id);if(i>=0)media[i]=m;else media.push(m);refs.set(m.id,m);if(current?.id===m.id)current=m;}
+ const pickerTypes=kind=>P.typesFor(kind).map(ext=>'.'+ext).join(',');
  let relinkId=null;
- function relink(id){if(!refs.get(id)?.linked)return;relinkId=id;const input=$('cm-pick-relink');input.accept=refs.get(id).kind==='inputs'?'.mp4,.mov,.avi,.mkv,.webm,.jpg,.jpeg,.png,.webp,.bmp,.tiff':idKinds.has(refs.get(id).kind)?'.mp4,.mov,.avi,.mkv,.webm':'.mp3,.wav,.aac,.m4a,.ogg,.flac';input.click();}
+ function relink(id){if(!refs.get(id)?.linked)return;relinkId=id;const input=$('cm-pick-relink');input.accept=pickerTypes(refs.get(id).kind);input.click();}
  async function relinkPicked(file){const id=relinkId;relinkId=null;if(!id||!file)return;const local=localPath(file);if(!local)throw Error('Не удалось получить путь к файлу.');
   const m=await api('relink',{method:'POST',data:{id,path:local}});replaceMedia(m);renderFiles();renderLibrary();status('Файл найден: '+m.location);if(current?.id===id)await selectFile(id);}
  const hiddenCopies=()=>media.filter(m=>m.kind==='inputs'&&!m.builtin&&!m.linked&&(workspace.hiddenInputs||[]).includes(m.id));
@@ -373,8 +374,8 @@
   media=media.filter(m=>!gone.has(m.id));for(const id of gone)refs.delete(id);workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(id=>!gone.has(id));await persist();renderFiles();
   status('Удалено '+plural(r.removed,'копия','копии','копий')+', освобождено '+bytes(r.freed)+'.');}
  async function upload(files,kind){if(importTask)throw Error('Дождитесь добавления предыдущих файлов.');uploadController=new AbortController();importTask=uploadFiles(files,kind,uploadController.signal).finally(()=>{importTask=null;uploadController=null;updateEstimate();});updateEstimate();return importTask;}
- async function uploadFiles(files,kind,signal){const exts=kind==='inputs'?/\.(mp4|mov|avi|mkv|webm|jpg|jpeg|png|webp|bmp|tiff)$/i:idKinds.has(kind)?/\.(mp4|mov|avi|mkv|webm)$/i:/\.(mp3|wav|aac|m4a|ogg|flac)$/i;
-  const selected=[...files].filter(f=>exts.test(f.name));if(!selected.length)throw Error('Нет подходящих медиафайлов.');let added=0,last=null;const failed=[],imported=[];
+ async function uploadFiles(files,kind,signal){
+  const selected=[...files].filter(f=>P.accepts(kind,f.name));if(!selected.length)throw Error('Нет подходящих медиафайлов.');let added=0,last=null;const failed=[],imported=[];
   for(const file of selected){const local=localPath(file);status(`${local?'Подключение без копирования':'Копирование на этот компьютер'}: ${added+failed.length+1}/${selected.length} · ${file.name}`);
    try{const m=local?await api('link',{method:'POST',data:{kind,path:local},signal}):await api('upload?kind='+kind+'&name='+encodeURIComponent(file.name),{method:'POST',body:file,signal});
     // Linking the same file twice returns the existing library entry.
@@ -816,7 +817,7 @@
  function switchMode(mode){if(mode===workspace.settings.mode)return;editor.pause();checkpoint('режим');workspace.settings.mode=mode;save();updateMode();}
  on('cm-image-note','click',e=>{const b=e.target.closest('[data-switch-mode]');if(b)switchMode(b.dataset.switchMode);});
  on('cm-style-presets','click',e=>{const b=e.target.closest('[data-cm-profile]');if(!b)return;const p=P.presets.find(p=>p.id===b.dataset.cmProfile);if(!p)return;checkpoint('профиль «'+p.label+'»');Object.assign(workspace.settings,p.settings);settingsHTML();save();updateStage();updateEstimate();});
- for(const kind of ['inputs','tails','intros','music','tailMusic']){on('cm-add-'+kind,'click',()=>$('cm-pick-'+kind).click());on('cm-pick-'+kind,'change',async e=>{const files=[...e.target.files];e.target.value='';await upload(files,kind);});}
+ for(const kind of ['inputs','tails','intros','music','tailMusic']){$('cm-pick-'+kind).accept=pickerTypes(kind);on('cm-add-'+kind,'click',()=>$('cm-pick-'+kind).click());on('cm-pick-'+kind,'change',async e=>{const files=[...e.target.files];e.target.value='';await upload(files,kind);});}
  on('cm-add-folder','click',()=>$('cm-pick-folder').click());on('cm-pick-folder','change',async e=>{const files=[...e.target.files];e.target.value='';await upload(files,'inputs');});
  $('cm-drop').addEventListener('dragover',e=>{e.preventDefault();$('cm-drop').classList.add('drag-over');});$('cm-drop').addEventListener('dragleave',()=>$('cm-drop').classList.remove('drag-over'));$('cm-drop').addEventListener('drop',e=>{e.preventDefault();$('cm-drop').classList.remove('drag-over');upload(e.dataTransfer.files,'inputs').catch(err=>status(err.message,true));});
  on('cm-files','click',e=>{
