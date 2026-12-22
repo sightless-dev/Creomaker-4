@@ -221,7 +221,7 @@
       const key = marks.map(m => this.x(m[0]).toFixed(1) + m[1]).join('|');
       if (key === this.rulerKey) return;
       this.rulerKey = key;
-      this.ruler.replaceChildren(...marks.map(([t, label]) => { const el = document.createElement('span'); el.style.left = this.x(t) + 'px'; el.textContent = label; if (!t) el.dataset.zero = ''; return el; }));
+      this.ruler.replaceChildren(...marks.map(([t, label]) => { const el = document.createElement('span'); el.style.left = this.x(t) + 'px'; el.textContent = label; if (!t) el.dataset.zero = ''; else if (this.x(t) > PAD + this.width - 10) el.dataset.end = ''; return el; }));
       this.ruler.style.setProperty('--tick', step * this.scale / 5 + 'px');
     }
 

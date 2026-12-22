@@ -71,7 +71,7 @@
 .cm-lib-title { display: inline-flex; align-items: center; gap: 9px; flex: 1; min-width: 0; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
 .cm-lib-title .ui-icon { width: 19px; height: 19px; color: var(--accent); }
 .cm-list-tools { display: flex; align-items: center; gap: 4px; padding: 2px 12px 8px 14px; }
-.cm-tracks { display: flex; flex-direction: column; gap: 2px; max-height: 420px; overflow: auto; padding: 0 8px 4px; }
+.cm-tracks { display: flex; flex-direction: column; gap: 2px; max-height: 420px; overflow: auto; padding: 0 8px 8px; }
 .cm-tracks > .hint { padding: 14px 8px 12px; text-align: center; }
 .cm-track {
   display: flex;
@@ -476,6 +476,9 @@ dialog.cm-dir-modal { width: min(92vw, 520px); }
 @media (max-width: 1120px) {
   .cm-output-label { display: none; }
   .cm-workbench { grid-template-columns: minmax(200px, 220px) minmax(0, 1fr) minmax(276px, 296px); }
+  .cm-files .cm-thumb { width: 44px; }
+  .cm-file-select { gap: 8px; }
+  .cm-file-flag { left: 63px; }
 }
 @media (max-width: 1000px) {
   .cm-layers-grid { grid-template-columns: minmax(0, 1fr); }

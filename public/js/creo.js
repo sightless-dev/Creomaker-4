@@ -174,7 +174,7 @@
  };
  const metadataIcons={subtitle:'type',description:'list',synopsis:'book',keywords:'tag',genre:'flag',comment:'social',language:'globe',artist:'portrait',copyright:'lock'};
  const settingRow=(glyph,label,control)=>`<label class="cm-setting-row"><span class="cm-setting-label">${icon(glyph)}<span>${esc(label)}</span></span>${control}</label>`;
- $('cm-style-presets').innerHTML=P.presets.map(p=>`<button type="button" class="cm-style-preset" data-cm-profile="${p.id}" aria-pressed="false">${profileVectors[p.id]||''}<div class="cm-profile-info"><strong>${p.label}</strong></div></button>`).join('');
+ $('cm-style-presets').innerHTML=P.presets.map(p=>`<button type="button" class="cm-style-preset" data-cm-profile="${p.id}" aria-pressed="false" aria-label="${p.label}">${profileVectors[p.id]||''}<div class="cm-profile-info"><strong>${p.short}</strong></div></button>`).join('');
  function syncCopyPills(){
   const c=workspace.settings.copies,input=$('cm-copy-input');if(input&&document.activeElement!==input||input&&Number(input.value)!==c)input.value=c;
   document.querySelectorAll('[data-copy-step]').forEach(b=>{b.disabled=Number(b.dataset.copyStep)<0?c<=1:c>=50;});
@@ -223,7 +223,7 @@
   syncQuality();
   $('cm-formats').innerHTML=Object.entries(formatLabels).map(([key,label])=>{const [w,h]=T.frameSize(key,s.resolution);return `<label class="cm-format" title="${key} · ${label} · ${w}×${h}"><input type="checkbox" data-format="${key}" ${s.formats.includes(key)?'checked':''}><span class="cm-ratio" data-ratio="${key}" aria-hidden="true"></span><strong>${key}</strong><small>${label}</small><em class="cm-format-dim">${w}×${h}</em></label>`;}).join('');
   syncScaleUI();for(const b of document.querySelectorAll('[data-resolution]'))b.setAttribute('aria-checked',String(Number(b.dataset.resolution)===s.resolution));$('cm-noise').checked=s.noise;$('cm-tailmix').checked=s.tailmix;if($('cm-intro'))$('cm-intro').checked=!!s.intro;syncIntroDuration();$('cm-music-mix').checked=s.musicMix!==false;$('cm-music-normalize').checked=!!s.musicNormalize;if($('cm-tail-no-music'))$('cm-tail-no-music').checked=!!s.tailNoMusic;$('cm-fade').value=s.fade;
-  $('cm-unique-fields').innerHTML=[['uniqueNoise','Шум',0,15,1],['hue','Оттенок ±',0,10,.1],['saturation','Насыщенность',.95,1.1,.01],['contrast','Контраст',.95,1.1,.01],['brightness','Яркость',-.1,.1,.01],['speed','Скорость ± %',0,5,1],['jpeg','Качество JPEG',80,100,1],['zoom','Зум до %',0,5,.1],['rotate','Поворот ± °',0,5,.1],['blur','Размытие / резкость',0,5,.1],['pitch','Тон аудио ± %',0,30,1]].map(args=>number(...args)).join('');
+  $('cm-unique-fields').innerHTML=[['uniqueNoise','Шум',0,15,1],['hue','Оттенок ±',0,10,.1],['saturation','Насыщенность',.95,1.1,.01],['contrast','Контраст',.95,1.1,.01],['brightness','Яркость',-.1,.1,.01],['speed','Скорость ± %',0,5,1],['jpeg','Качество JPEG',80,100,1],['zoom','Зум до %',0,5,.1],['rotate','Поворот ± °',0,5,.1],['blur','Размытие / резкость',0,5,.1],['pitch','Тон аудио ± %',0,30,1]].map(args=>number(...args)).join('');decimalize($('cm-unique-fields'));
   syncCopyPills();$('cm-flip').checked=s.flip;$('cm-metadata').checked=s.metadata;$('cm-name-tag').value=s.nameTag||'';
   $('cm-country').value=s.country;$('cm-metadata-title').value=s.metadataTitle;$('cm-meta-status').textContent='';metadataFields();
   syncTikTok();updateTailFields();renderPresets();updateNameExample();updateAdvancedSummary();
@@ -234,10 +234,10 @@
   document.querySelectorAll('[data-tiktok-bitrate]').forEach(b=>{const on=Number(b.dataset.tiktokBitrate)===kbps;b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));});
   document.querySelectorAll('[data-tiktok-size]').forEach(b=>{const on=b.dataset.tiktokSize===(s.tiktokSize||'source');b.classList.toggle('active',on);b.setAttribute('aria-checked',String(on));});
   const m=current&&!isImage(current)&&current.probe?.width?current:selectedMedia().find(x=>!isImage(x)&&x.probe?.width),note=$('cm-tiktok-frame');
-  if(note){if(m){const [w,h]=P.tiktokFrame(m.probe.displayWidth||m.probe.width,m.probe.displayHeight||m.probe.height,s.tiktokSize);note.textContent='«'+m.name+'»: '+(m.probe.displayWidth||m.probe.width)+'×'+(m.probe.displayHeight||m.probe.height)+' → '+w+'×'+h;}else note.textContent='';}}
+  if(note){const from=m&&[m.probe.displayWidth||m.probe.width,m.probe.displayHeight||m.probe.height],to=m&&P.tiktokFrame(...from,s.tiktokSize);note.hidden=!m||from.join()===to.join();note.textContent=note.hidden?'':'«'+m.name+'»: '+from.join('×')+' → '+to.join('×');}}
  function setTikTokBitrate(kbps){const v=Math.round(Number(kbps));if(!(v>=P.tiktok.minBitrate&&v<=P.tiktok.maxBitrate))return;if(v!==workspace.settings.tiktokBitrate){checkpoint('битрейт TikTok','tiktokBitrate');workspace.settings.tiktokBitrate=v;save();updateEstimate();}syncTikTok();}
  function profileStatus(){const p=P.match(workspace.settings),description=$('cm-profile-description');
-  description.textContent=p?.description||'Свои настройки: готовый пресет не выбран. Выберите пресет выше или настройте эффекты ниже.';description.hidden=workspace.settings.mode!=='unique';
+  description.textContent=p?.description||'Сейчас действуют свои настройки.';description.hidden=workspace.settings.mode!=='unique';
   document.querySelectorAll('[data-cm-profile]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cmProfile===p?.id)));}
  function updateTailFields(){const s=workspace.settings,unique=s.mode==='unique',off=unique||!s.tailmix,musicOn=s.musicMix!==false;
   if($('cm-intro-duration-control'))$('cm-intro-duration-control').hidden=unique||!s.intro;
@@ -289,7 +289,7 @@
  $('cm-advanced-dialog')?.addEventListener('close',()=>{updateAdvancedSummary();$('cm-advanced-open')?.focus({preventScroll:true});});
 
  /* ---------- User presets ---------- */
- function syncPresetSectionVisibility(){const section=$('cm-preset-options');if(section)section.hidden=workspace.settings.mode!=='unique'&&!(workspace.userPresets||[]).length&&!presetFormMode;}
+ function syncPresetSectionVisibility(){const section=$('cm-preset-options');if(!section)return;const unique=workspace.settings.mode==='unique';section.hidden=!unique&&!(workspace.userPresets||[]).length&&!presetFormMode;$('cm-presets-title').textContent=unique?'Уникализация':'Пресеты';}
  function renderPresets(){const list=workspace.userPresets||[],sel=$('cm-user-preset'),chosen=list.find(p=>p.id===workspace.activePreset)?workspace.activePreset:'';
   sel.innerHTML='<option value="">— не выбран —</option>'+list.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${(modeNames[p.settings.mode]||modeNames.clean).toLowerCase()}${p.library?' · слои':''}</option>`).join('');sel.value=chosen;
   const has=!!chosen;

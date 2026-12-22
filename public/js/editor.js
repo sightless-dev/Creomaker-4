@@ -62,7 +62,7 @@
     /** Brings everything in line with the workspace after any change of settings, layers or the edit. */
     refresh({ time } = {}) {
       const { media } = this, stage = $('ed-stage');
-      if (!media?.probe) { this.player.stop(); this.view.update({ plan: T.build(), texts: [], sounds: [], editable: false, clip: null }); return; }
+      if (!media?.probe) { $('ed-split').hidden = true; this.player.stop(); this.view.update({ plan: T.build(), texts: [], sounds: [], editable: false, clip: null }); return; }
       const photoOnly = this.image && this.mode !== 'unique';
       stage.dataset.mode = photoOnly ? 'photo' : this.mode;
       stage.classList.toggle('is-split', this.split);
@@ -395,7 +395,7 @@
       const key = list.join();
       if (box.dataset.list !== key) { box.dataset.list = key; box.innerHTML = list.map(f => `<button type="button" data-ed-format="${f}">${f}</button>`).join(''); }
       for (const b of box.children) { b.setAttribute('aria-pressed', String(b.dataset.edFormat === this.format)); b.title = T.frameSize(b.dataset.edFormat, this.settings.resolution).join('×'); }
-      $('ed-split').hidden = this.mode === 'tiktok' || this.image; $('ed-split').setAttribute('aria-pressed', String(this.split));
+      $('ed-split').hidden = !this.media || this.mode === 'tiktok' || this.image; $('ed-split').setAttribute('aria-pressed', String(this.split));
     }
 
     /** Pointer position in output pixels. */

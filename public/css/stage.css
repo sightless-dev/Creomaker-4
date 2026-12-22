@@ -216,6 +216,7 @@
 .tl-ruler::before { content: ""; position: absolute; left: 12px; right: 0; bottom: 0; height: 4px; background: repeating-linear-gradient(90deg, var(--faint) 0 1px, transparent 1px var(--tick, 12px)); opacity: 0.6; }
 .tl-ruler span { position: absolute; top: 1px; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 .tl-ruler span[data-zero] { transform: none; }
+.tl-ruler span[data-end] { transform: translateX(calc(11px - 100%)); }
 .tl-ruler:focus-visible { outline-offset: -2px; border-radius: 13px 13px 0 0; }
 .tl-lane { position: relative; flex: none; }
 .tl-clips { height: 50px; }

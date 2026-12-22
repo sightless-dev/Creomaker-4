@@ -158,9 +158,9 @@
 .cm-setting-label > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cm-setting-label .ui-icon { width: 18px; height: 18px; color: var(--text-2); }
 .cm-setting-toggle:has(input:checked) .cm-setting-label .ui-icon { color: var(--accent); }
-.cm-setting-row input[type=number], .cm-setting-row input[data-decimal] { width: 84px; flex: none; }
 .cm-setting-row select { width: 170px; flex: none; }
 .cm-setting-row input[type=text] { width: 190px; flex: none; }
+.cm-setting-row input[type=number], .cm-setting-row input[data-decimal] { width: 84px; flex: none; }
 .cm-nested { min-height: 32px; padding-left: 28px; }
 .cm-nested .cm-setting-label { font-size: 12.5px; color: var(--text-2); font-weight: 500; }
 .cm-fields { display: grid; gap: 0; }
@@ -250,13 +250,13 @@
 .cm-stepper .icon-button { width: 28px; height: 28px; font-size: 16px; font-weight: 600; color: var(--text); }
 .cm-stepper input { width: 44px; height: 28px; padding: 0; border: 0; background: transparent; text-align: center; font-weight: 650; box-shadow: none; }
 .cm-stepper input::-webkit-inner-spin-button { display: none; }
-.cm-style-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.cm-style-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .cm-style-preset {
   display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 50px;
-  padding: 7px 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 9px 10px;
   border: 0;
   border-radius: 13px;
   background: var(--fill);
@@ -269,7 +269,7 @@
 .cm-style-preset[aria-pressed=true] { background: var(--lens); color: var(--text); box-shadow: var(--lens-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
 :root[data-theme=dark] .cm-style-preset[aria-pressed=true] { background: rgba(255, 255, 255, 0.12); }
 .cm-style-preset[aria-pressed=true] .cm-profile-vec { color: var(--accent); }
-.cm-profile-vec { width: 32px; height: 32px; flex: none; }
+.cm-profile-vec { width: 28px; height: 28px; flex: none; }
 .cm-profile-info strong { font-size: 12.5px; font-weight: 600; line-height: 1.2; }
 #cm-profile-description { margin-top: 8px; }
 .cm-preset-bar { display: flex; gap: 6px; margin-top: 10px; }

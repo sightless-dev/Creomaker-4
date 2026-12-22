@@ -66,7 +66,7 @@
     <span id="cm-selected-name" class="cm-selected-name"></span>
     <span class="ph-spacer"></span>
     <div id="ed-formats" class="seg seg-sm" role="group" aria-label="Формат в просмотре" hidden></div>
-    <button type="button" id="ed-split" class="icon-button" aria-pressed="false" aria-label="Исходник рядом с результатом" title="До / после: исходник рядом с результатом"><span data-icon="compare"></span></button>
+    <button type="button" id="ed-split" class="icon-button" hidden aria-pressed="false" aria-label="Исходник рядом с результатом" title="До / после: исходник рядом с результатом"><span data-icon="compare"></span></button>
     <button type="button" id="cm-preview-toggle" class="icon-button" aria-controls="cm-stage" aria-expanded="false" aria-label="Показать предпросмотр"><span data-icon="chevron"></span></button>
    </div>
    <div id="cm-preview-empty" class="cm-preview-empty">
@@ -196,7 +196,7 @@
       <button type="button" data-tiktok-size="source" role="radio" aria-checked="true" title="Больше 1080p уменьшается, меньше остаётся как есть">Как в исходнике</button>
       <button type="button" data-tiktok-size="1080" role="radio" aria-checked="false" title="Короткая сторона 1080 px">1080p</button>
      </div>
-     <p id="cm-tiktok-frame" class="hint" aria-live="polite"></p>
+     <p id="cm-tiktok-frame" class="hint cm-quiet-note" aria-live="polite" hidden></p>
      <p class="hint cm-quiet-note">Только перекодирование: без обрезки, хвостов и музыки.</p>
     </div>
 
@@ -270,7 +270,7 @@
     </div>
 
     <section class="cm-presets cm-section" id="cm-preset-options" aria-labelledby="cm-presets-title" hidden>
-     <h3 id="cm-presets-title">Пресеты</h3>
+     <h3 id="cm-presets-title">Уникализация</h3>
      <div id="cm-style-presets" class="cm-style-presets" role="group" aria-label="Готовые пресеты" hidden></div>
      <p id="cm-profile-description" class="hint" aria-live="polite" hidden></p>
      <div class="cm-preset-bar" id="cm-preset-bar" hidden><label class="cm-preset-pick"><span class="sr-only">Мой пресет</span><select id="cm-user-preset"><option value="">Мой пресет</option></select></label><button type="button" id="cm-preset-apply" class="button small" disabled>Применить</button></div>
