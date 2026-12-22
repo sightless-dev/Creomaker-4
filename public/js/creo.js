@@ -444,8 +444,9 @@
   // A link costs nothing and its file stays on the disk. A copy may be the last one, so it is deleted only after a question.
   if(copies.length&&!await askConfirm(one?'Удалить навсегда?':'Очистить корзину?',(one?'CreoMaker удалит свою копию этого файла, '+size+'.':'CreoMaker удалит свои копии: '+plural(copies.length,'файл','файла','файлов')+', '+size+'.')+' Если исходного файла у вас больше нет, вернуть его не получится.',one?'Удалить':'Очистить',true))return;
   const {freed,held,busy:needed}=await forget(list.map(m=>m.id));
-  const later=held?(held===1?'Одну копию':plural(held,'копию','копии','копий'))+' держит другая программа, CreoMaker удалит '+(held===1?'её':'их')+' при следующем запуске.':needed.length?(needed.length===1?'Один файл':plural(needed.length,'файл','файла','файлов'))+' сейчас читает экспорт. Удалить можно, когда он закончится.':'';
-  if($('cm-trash-dialog').open)renderTrash(later);else status((one?'Файл удалён':'Корзина очищена')+(freed?', освобождено '+bytes(freed):'')+'.'+(later?' '+later:''));
+  const free=freed?', освобождено '+bytes(freed):'',busyNote=needed.length?(needed.length===1?'Один файл':plural(needed.length,'файл','файла','файлов'))+' сейчас читает экспорт. Удалить можно, когда он закончится.':'';
+  const heldNote=!held?'':one?'Файл держит другая программа, CreoMaker удалит его при следующем запуске.':(held===1?'Одну копию':plural(held,'копию','копии','копий'))+' держит другая программа, CreoMaker удалит '+(held===1?'её':'их')+' при следующем запуске.';
+  if($('cm-trash-dialog').open)renderTrash(heldNote||busyNote);else status(one?heldNote||'Файл удалён'+free+'.':'Корзина очищена'+free+'.'+(heldNote&&' '+heldNote));
  }
  function openTrash(){const dialog=$('cm-trash-dialog');if(!dialog.open)dialog.showModal();$('cm-trash-list').scrollTop=0;renderTrash();}
  async function upload(files,kind){if(importTask)throw Error('Дождитесь добавления предыдущих файлов.');uploadController=new AbortController();importTask=uploadFiles(files,kind,uploadController.signal).finally(()=>{importTask=null;uploadController=null;updateEstimate();});updateEstimate();return importTask;}

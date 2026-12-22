@@ -42,7 +42,8 @@ const GRID = [36, 64];
   const child = spawn(process.execPath, ['server.cjs'], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CREOMAKER_PORT: String(port), CREO_DATA_DIR: data, CREO_ASSET_DIR: assets, CREO_LIBRARY_DIR: path.join(temp, 'library') } });
   let log = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { log += chunk; });
-  const options = { args: ['--autoplay-policy=no-user-gesture-required'] };
+  // Scrollbars take up room in the real window, so they are shown here too.
+  const options = { args: ['--autoplay-policy=no-user-gesture-required'], ignoreDefaultArgs: ['--hide-scrollbars'] };
   const browser = await chromium.launch(options).catch(() => chromium.launch({ ...options, channel: 'chrome' }));
   const external = [], errors = [];
   let page;

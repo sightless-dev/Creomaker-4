@@ -71,7 +71,7 @@
 .cm-lib-title { display: inline-flex; align-items: center; gap: 9px; flex: 1; min-width: 0; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
 .cm-lib-title .ui-icon { width: 19px; height: 19px; color: var(--accent); }
 .cm-list-tools { display: flex; align-items: center; gap: 4px; padding: 2px 12px 8px 14px; }
-.cm-tracks { display: flex; flex-direction: column; gap: 2px; max-height: 420px; overflow: auto; padding: 0 8px 8px; }
+.cm-tracks { display: flex; flex-direction: column; gap: 2px; max-height: 420px; overflow: auto; scrollbar-gutter: stable; padding: 0 calc(8px - var(--bar)) 8px 8px; }
 .cm-tracks > .hint { padding: 14px 8px 12px; text-align: center; }
 .cm-track {
   display: flex;
@@ -148,7 +148,8 @@
 /* ================= Экспорт ================= */
 .cm-delivery { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--gap); }
 .cm-delivery-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr); gap: var(--gap); }
-.cm-jobs { overflow: auto; padding: 8px; gap: 4px; }
+.cm-jobs, .cm-job-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; scrollbar-gutter: stable; }
+.cm-jobs { padding: 8px calc(8px - var(--bar)) 8px 8px; gap: 4px; }
 .cm-jobs > .hint { padding: 16px 10px; text-align: center; }
 .cm-job {
   display: flex;
@@ -178,7 +179,7 @@
 .cm-state.is-failed, .cm-state.is-interrupted { color: var(--danger); }
 @keyframes pulse { 50% { opacity: 0.35; } }
 
-.cm-job-detail { overflow: auto; padding: 16px 18px 18px; gap: 12px; }
+.cm-job-detail { padding: 16px calc(18px - var(--bar)) 18px 18px; gap: 12px; }
 .cm-job-head { display: flex; align-items: flex-start; gap: 12px; }
 .cm-job-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .cm-job-heading h3 { font-size: 16px; font-weight: 680; letter-spacing: -0.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -464,7 +465,7 @@ dialog.cm-plan-modal { width: min(94vw, 620px); }
 .cm-plan-actions { margin-top: 14px; justify-content: flex-end; }
 
 dialog.cm-trash-modal { width: min(94vw, 560px); }
-.cm-trash-list { max-height: 56vh; margin: 0 -8px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.cm-trash-list { max-height: 56vh; margin: 0 calc(-8px - var(--bar)) 0 -8px; overflow: auto; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 2px; }
 .cm-trash-item { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 5px 8px; border-radius: 12px; content-visibility: auto; contain-intrinsic-height: 50px; }
 .cm-trash-item:hover { background: var(--fill); }
 .cm-trash-size { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -498,7 +499,7 @@ dialog.cm-dir-modal { width: min(92vw, 520px); }
 @media (max-width: 1000px) {
   .cm-layers-grid { grid-template-columns: minmax(0, 1fr); }
   .cm-delivery-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .cm-jobs { flex-direction: row; max-height: 96px; overflow-x: auto; overflow-y: hidden; }
+  .cm-jobs { flex-direction: row; padding-right: 8px; overflow: auto hidden; }
   .cm-job { width: 230px; flex: none; }
   .cm-output-bar { flex-wrap: wrap; }
 }

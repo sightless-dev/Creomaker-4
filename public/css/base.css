@@ -160,10 +160,15 @@ code, kbd, pre { font-family: var(--font-mono); }
 .hint { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .error, .cm-field-error { color: var(--danger); font-size: 12px; }
 
-/* Thin overlay-style scrollbars, like the OS ones. */
-* { scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent; }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--hairline-strong); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+/* Thin scrollbars without arrows. The standard properties would switch these rules off, so they are only for macOS,
+   which draws its own bars over the content, and for browsers that know nothing else.
+   Elsewhere a bar takes up room: lists keep `--bar` of their right margin for it, so rows do not move when it appears. */
+:root { --bar: 8px; }
+.platform-darwin { --bar: 0px; }
+.platform-darwin * { scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent; }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent; } }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--hairline-strong); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 

@@ -76,7 +76,7 @@ input[type=checkbox].cm-check:indeterminate { background: var(--fill-hover) line
   color: var(--text);
   font-weight: 600;
 }
-.cm-files { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+.cm-files { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 0 calc(8px - var(--bar)) 8px 8px; display: flex; flex-direction: column; gap: 2px; }
 .cm-file {
   position: relative;
   display: flex;
@@ -149,7 +149,7 @@ input[type=checkbox].cm-check:indeterminate { background: var(--fill-hover) line
 .cm-trash-button { font-variant-numeric: tabular-nums; }
 
 /* ================= Inspector ================= */
-.cm-settings-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 6px; }
+.cm-settings-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 0 calc(14px - var(--bar)) 6px 14px; }
 .cm-section { padding: 12px 0 14px; }
 .cm-section + .cm-section { border-top: 1px solid var(--hairline); }
 .cm-section > h3, .cm-tails-box > h3 { margin-bottom: 9px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.01em; }
