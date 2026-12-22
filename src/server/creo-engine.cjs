@@ -14,7 +14,8 @@ const T=require('../shared/creo-timeline.js');
 const Filters=require('./creo-filters.cjs');
 const Encoders=require('./creo-encoders.cjs');
 const Render=require('./creo-render.cjs');
-const {num,f,editConfig,processingSettings,variantFilter,uniqueFilter,videoGain,musicFilter,musicSpan}=Filters,{shortError}=Render,{decodeAttempts,withDecode,isUpload}=Encoders;
+const {num,f,editConfig,processingSettings,variantFilter,uniqueFilter,videoGain,musicFilter,musicSpan}=Filters,{decodeAttempts,withDecode,isUpload}=Encoders;
+const {move}=require('./creo-files.cjs'),{batchError}=require('./creo-errors.cjs');
 const formats=P.formats;
 const defaults = { ...P.defaults, mode:'clean', tiktokBitrate:P.tiktok.bitrate, tiktokSize:'source', compression:'custom', acceleration:'auto', country:'', metadataTitle:'', metadataTopic:'', metadataLanguage:'', metadataTags:{}, nameTag:'', formats:['9:16','1:1'], scale:'crop', resolution:1080, quality:false, previewFormat:'', crf:23, preset:'superfast', threads:0, noise:false, bitrateEnabled:false, bitrate:12000, tailmix:true, intro:false, introSeconds:0, musicMix:true, musicNormalize:false, tailNoMusic:false, videoVolume:100, tailSeconds:60, fade:1.5, copies:1, uniqueNoise:5, hue:2, saturation:1.02, contrast:1.03, brightness:0, speed:2, flip:true, metadata:true, jpeg:95, zoom:2, rotate:1.5, blur:1, pitch:15 };
 function config(raw={}) {
@@ -313,7 +314,7 @@ class Engine {
           update('Повтор «'+input.name+'» · '+encName(encoders[attempt+1]));
         }
       }
-      await fs.rename(part,output);
+      await move(part,output);
       const finalProbe=await this.probe(output,signal),size=(await fs.stat(output)).size;
       return {name,input:input.id,target:'tiktok',size,duration:finalProbe.duration,width:finalProbe.width,height:finalProbe.height,bitrate:finalProbe.duration>0?Math.round(size*8/finalProbe.duration/1000):null};
     };
@@ -322,7 +323,7 @@ class Engine {
         if(signal?.aborted)throw Error('Обработка остановлена.');
         const index=next++;active.set(index,0);update();
         try{outputs.push(await encodeOne(index));outputs.sort((a,b)=>a.name.localeCompare(b.name));done++;}
-        catch(error){if(signal?.aborted)throw error;failed.push({name:inputs[index].name,error:shortError(error)});}
+        catch(error){if(signal?.aborted)throw error;failed.push({name:inputs[index].name,cause:error});}
         finally{active.delete(index);}
         update();
       }
@@ -331,7 +332,7 @@ class Engine {
       const results=await Promise.allSettled(Array.from({length:parallel},worker));
       const rejected=results.find(r=>r.status==='rejected');if(rejected)throw rejected.reason;
     }finally{await discard(work);}
-    if(failed.length)throw Error('Не удалось перекодировать '+failed.length+' из '+total+': '+failed.slice(0,3).map(f=>'«'+f.name+'» ('+f.error+')').join('; ')+(failed.length>3?' и ещё '+(failed.length-3):'')+'. Остальные файлы сохранены.');
+    if(failed.length)throw total===1?failed[0].cause:batchError(failed,total);
     update('Готово · '+done+' из '+total);
     return outputs;
   }

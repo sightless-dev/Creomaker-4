@@ -16,6 +16,7 @@ const fsp = fs.promises;
 const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
+const { replaceFolder } = require('./files.cjs');
 
 const CODE_ENTRIES = ['public', 'src', 'tests', 'server.cjs', 'package.json', 'README.md', '.update-meta.json', '.desktop-bundle.json'];
 const BASE_PORT = Number(process.env.CREOMAKER_DESKTOP_PORT || 4291);
@@ -117,8 +118,7 @@ async function ensureCode() {
     const from = path.join(bundled, entry);
     if (fs.existsSync(from)) await fsp.cp(from, path.join(staging, entry), { recursive: true, force: true });
   }
-  await fsp.rm(target, { recursive: true, force: true });
-  await fsp.rename(staging, target);
+  await replaceFolder(staging, target);
   return target;
 }
 
@@ -593,7 +593,9 @@ async function boot() {
       app.exit(3);
       return;
     }
-    dialog.showErrorBox('CreoMaker', 'Не удалось запустить CreoMaker:\n' + error.message + '\n\nЖурнал: ' + path.join(app.getPath('userData'), 'desktop.log'));
+    let reason = error.message;
+    try { reason = require(path.join(resourcesRoot(), 'app-code', 'src', 'server', 'creo-errors.cjs')).plain(error); } catch {}
+    dialog.showErrorBox('CreoMaker', 'Не удалось запустить CreoMaker.\n' + reason + '\n\nЖурнал: ' + path.join(app.getPath('userData'), 'desktop.log'));
     app.quit();
   }
 }

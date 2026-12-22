@@ -18,6 +18,8 @@ const P = require('../shared/creo-profiles.js');
 const F = require('./creo-filters.cjs');
 const { withDecode, isUpload } = require('./creo-encoders.cjs');
 const Verification = require('./creo-verification.cjs');
+const { move } = require('./creo-files.cjs');
+const { plain, batchError } = require('./creo-errors.cjs');
 
 const STOPPED = 'Обработка остановлена.';
 const { f, SAMPLE_RATE } = F;
@@ -76,7 +78,7 @@ class PartCache {
   }
   async keep(part, key) {
     const file = path.join(this.dir, key + '.mp4');
-    await fs.rename(part, file);
+    await move(part, file);
     return file;
   }
   async prune() {
@@ -155,7 +157,7 @@ class Job {
         try { await work(index); }
         catch (error) {
           if (this.signal?.aborted) throw error;
-          this.failed.push({ name: describe(index), error: shortError(error), cause: error });
+          this.failed.push({ name: describe(index), cause: error });
         } finally { this.active.delete(index); }
         this.status();
       }
@@ -167,20 +169,13 @@ class Job {
   finish() {
     if (!this.failed.length) return this.outputs;
     if (this.sources === 1 && this.failed.length === 1) throw this.failed[0].cause;
-    throw Error('Не удалось обработать ' + this.failed.length + ' из ' + this.sources + ': ' + this.failed.slice(0, 3).map(x => '«' + x.name + '» (' + x.error + ')').join('; ')
-      + (this.failed.length > 3 ? ' и ещё ' + (this.failed.length - 3) : '') + '. Остальные файлы сохранены.');
+    throw batchError(this.failed, this.sources);
   }
-}
-
-/** Last meaningful FFmpeg line without the «[mov,mp4 @ 0x…]» prefix, for a one-line reason in the job error. */
-function shortError(error) {
-  const lines = String(error?.message || error || '').replace(/^FFmpeg: /, '').split(/\r?\n/).map(l => l.replace(/^\[[^\]]*@ 0x[\da-f]+\]\s*/i, '').trim()).filter(Boolean);
-  return (lines.at(-1) || 'ошибка').slice(0, 200);
 }
 
 /** Saved file with its facts, plus the measured comparison with the source where one was asked for. */
 async function publish(job, { part, output, name, input, target, order, verify }) {
-  await fs.rename(part, output);
+  await move(part, output);
   const probe = await job.engine.probe(output, job.signal);
   const entry = { name, input: input.id, target: String(target), size: (await fs.stat(output)).size, duration: probe.image ? null : probe.duration, width: probe.width, height: probe.height };
   Object.defineProperty(entry, 'order', { value: order });
@@ -191,7 +186,7 @@ async function publish(job, { part, output, name, input, target, order, verify }
     job.update('Проверка изменений · ' + name);
     try { entry.verification = await verify(output); }
     catch (error) {
-      entry.verification = { status: 'unavailable', warnings: 1, error: error.message };
+      entry.verification = { status: 'unavailable', warnings: 1, error: plain(error) };
       job.update('Файл сохранён · проверка не завершена');
       if (job.signal?.aborted) throw error;
     }
@@ -528,4 +523,4 @@ async function renderVariants(engine, request) {
   return job.finish();
 }
 
-module.exports = { Pool, PartCache, encodeSlots, chunkCount, renderClean, renderVariants, shortError, encoderNames, isGpu };
+module.exports = { Pool, PartCache, encodeSlots, chunkCount, renderClean, renderVariants, encoderNames, isGpu };

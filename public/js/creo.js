@@ -119,11 +119,13 @@
  };
  // Messages written for people are plain Errors; a TypeError & co. is a bug and must not leak as raw text.
  const userMessage=err=>{if(err instanceof TypeError||err instanceof ReferenceError||err instanceof RangeError||err instanceof SyntaxError){console.error(err);return 'Не получилось выполнить действие. Попробуйте ещё раз.';}return err?.message||String(err);};
+ /** The short form, after words that already say what did not work. */
+ const why=err=>err?.reason||userMessage(err).replace(/\.$/,'');
  const on=(id,event,fn)=>{const el=$(id);if(!el)return;el.addEventListener(event,e=>{try{Promise.resolve(fn(e)).catch(err=>status(userMessage(err),true));}catch(err){status(userMessage(err),true);}});};
  async function api(route,{method='GET',data,body,signal,query=''}={}){
   const res=await fetch('/api/creo/'+route+query,{method,headers:{'X-Creo-Token':token,...(data?{'Content-Type':'application/json'}:{})},body:data?JSON.stringify(data):body,signal});
   let out;try{out=await res.json();}catch{throw Error('Локальный обработчик вернул некорректный ответ ('+res.status+').');}
-  if(!res.ok)throw Error(out.error||'Ошибка локального обработчика.');return out;
+  if(!res.ok)throw Object.assign(Error(out.error||'Ошибка локального обработчика.'),{reason:out.reason});return out;
  }
  const mediaURL=id=>'/api/creo/media?id='+encodeURIComponent(id)+'&token='+token;
  const outputURL=(j,name,download=false)=>'/api/creo/output?job='+encodeURIComponent(j)+'&name='+encodeURIComponent(name)+'&token='+token+(download?'&download=1':'');
@@ -135,7 +137,7 @@
   d.returnValue='';const done=()=>{d.removeEventListener('close',done);resolve(d.returnValue==='ok');};d.addEventListener('close',done);d.showModal();(danger?$('cm-confirm-cancel'):ok).focus();});
 
  /* ---------- Persistence and undo ---------- */
- function save(){settingsDirty=true;clearTimeout(saveTimer);setSaved('Сохраняем…');saveTimer=setTimeout(()=>persist().catch(e=>status('Настройки не сохранены: '+e.message,true)),450);}
+ function save(){settingsDirty=true;clearTimeout(saveTimer);setSaved('Сохраняем…');saveTimer=setTimeout(()=>persist().catch(e=>status('Настройки не сохранены: '+why(e)+'.',true)),450);}
  function setSaved(text,error=false){$('cm-saved').textContent=text;$('cm-saved').classList.toggle('error',error);}
  async function persist(){clearTimeout(saveTimer);try{await workspaceStore.setting('creoWorkspace',structuredClone(workspace));}catch(e){setSaved('Не сохранено',true);throw e;}settingsDirty=false;setSaved('Сохранено');}
  const snapshot=()=>({settings:workspace.settings,selected:workspace.selected,tails:workspace.tails,intros:workspace.intros,music:workspace.music,tailMusic:workspace.tailMusic,edits:workspace.edits,trash:workspace.trash});
@@ -214,11 +216,12 @@
  async function detectHardware(query=''){
   clearTimeout(hardwareTimer);
   try{hardwareInfo=await api('hardware',{query});}catch{hardwareInfo=null;}
-  engineStatus();if(hardwareInfo?.measured===false)hardwareTimer=setTimeout(compareHardware,5000);
+  engineStatus();if(hardwareInfo?.measured===false)hardwareTimer=setTimeout(compareHardware,hardwareInfo.busy?60000:5000);
   return hardwareInfo;
  }
  /* The first answer only says what works. Which encoder is the fastest takes some seconds of a busy computer, so the
-    server is asked at a quiet moment: no export, nothing plays, nobody touches the window. */
+    server is asked at a quiet moment: no export, nothing plays, nobody touches the window. When other programs keep
+    the computer busy it refuses, and is asked again in a minute. */
  let lastInput=0;for(const type of ['pointerdown','pointermove','wheel','keydown'])addEventListener(type,()=>{lastInput=performance.now();},{capture:true,passive:true});
  const quiet=()=>performance.now()-lastInput>10000&&!busy&&!editor.player?.playing&&![...document.querySelectorAll('video,audio')].some(m=>!m.paused);
  function compareHardware(){if(quiet())detectHardware('?compare=1');else hardwareTimer=setTimeout(compareHardware,5000);}
@@ -315,7 +318,7 @@
   try{if(presetFormMode==='rename')list=P.renamePreset(workspace.userPresets,workspace.activePreset,name);else{const p=P.createPreset(workspace.userPresets,{name,settings:workspace.settings,library:$('cm-preset-library').checked?layers():null});list=[...workspace.userPresets,p];workspace.activePreset=p.id;}}
   catch(e){$('cm-preset-error').textContent=e.message;$('cm-preset-name').setAttribute('aria-invalid','true');$('cm-preset-name').focus();return;}
   $('cm-preset-name').removeAttribute('aria-invalid');const mode=presetFormMode;workspace.userPresets=list;closePresetForm();
-  try{await persist();status(mode==='rename'?'Пресет переименован.':'Пресет «'+list.find(p=>p.id===workspace.activePreset).name+'» сохранён.');}catch(e){status('Пресет создан, но не сохранён на устройстве: '+e.message,true);}
+  try{await persist();status(mode==='rename'?'Пресет переименован.':'Пресет «'+list.find(p=>p.id===workspace.activePreset).name+'» сохранён.');}catch(e){status('Пресет создан, но не сохранён на устройстве: '+why(e)+'.',true);}
  }
  function applyUserPreset(){const p=workspace.userPresets.find(x=>x.id===workspace.activePreset);if(!p)throw Error('Выберите пресет.');checkpoint('пресет «'+p.name+'»');
   const kinds={tails:'tails',intros:'intros',music:'music',tailMusic:'tailMusic'};const r=P.applyPreset(workspace.settings,p,id=>inUse(id));
@@ -449,7 +452,13 @@
   if($('cm-trash-dialog').open)renderTrash(heldNote||busyNote);else status(one?heldNote||'Файл удалён'+free+'.':'Корзина очищена'+free+'.'+(heldNote&&' '+heldNote));
  }
  function openTrash(){const dialog=$('cm-trash-dialog');if(!dialog.open)dialog.showModal();$('cm-trash-list').scrollTop=0;renderTrash();}
- async function upload(files,kind){if(importTask)throw Error('Дождитесь добавления предыдущих файлов.');uploadController=new AbortController();importTask=uploadFiles(files,kind,uploadController.signal).finally(()=>{importTask=null;uploadController=null;updateEstimate();});updateEstimate();return importTask;}
+ /** Imports follow one another: music added while the clips are still being read waits for its turn. */
+ async function upload(files,kind){
+  const selected=[...files].filter(f=>P.accepts(kind,f.name)).map(file=>({file,path:localPath(file)}));if(!selected.length)throw Error('Нет подходящих медиафайлов.');
+  const {signal}=uploadController||=new AbortController();
+  const task=importTask=(importTask||Promise.resolve()).catch(()=>{}).then(()=>uploadFiles(selected,kind,signal)).finally(()=>{if(importTask===task)importTask=uploadController=null;updateEstimate();});
+  updateEstimate();return task;
+ }
  /** Starts up to `lanes` calls at once and hands their results to `done` in the order of the items. */
  async function inOrder(items,lanes,start,done){
   const running=[];let next=0;
@@ -458,8 +467,7 @@
  }
  /** Files on this computer stay where they are and are only read, so several are read at once. A file is in the list
      as soon as it is ready, and the first one that suits the mode opens at once. */
- async function uploadFiles(files,kind,signal){
-  const selected=[...files].filter(f=>P.accepts(kind,f.name)).map(file=>({file,path:localPath(file)}));if(!selected.length)throw Error('Нет подходящих медиафайлов.');
+ async function uploadFiles(selected,kind,signal){
   const linked=selected.every(x=>x.path),failed=[];let count=0,shown=performance.now(),last=null,open=kind==='inputs';
   const send=({file,path})=>path?api('link',{method:'POST',data:{kind,path},signal}):api('upload?kind='+kind+'&name='+encodeURIComponent(file.name),{method:'POST',body:file,signal});
   const add=m=>{
@@ -474,13 +482,15 @@
   const progress=()=>status(`${linked?'Подключение без копирования':'Копирование на этот компьютер'}: ${Math.min(count+1,selected.length)}/${selected.length} · ${selected[Math.min(count,selected.length-1)].file.name}`);
   progress();
   await inOrder(selected,linked?Math.min(8,Math.max(2,navigator.hardwareConcurrency||4)):1,send,async({file},{value,error})=>{
-   if(error){if(signal.aborted)throw error;failed.push(file.name+': '+error.message);}else add(value);
+   if(error){if(signal.aborted)throw error;failed.push({name:file.name,why:why(error)});}else add(value);
    count++;progress();
    // A photo is skipped in «Подготовка», so it does not open while a video may still follow.
    if(value&&open&&!(videoOnly()&&isImage(value))){await show();openFile(value);}else if(performance.now()-shown>300)await show();
   });
   await show();
-  if(failed.length)status('Добавлено '+(count-failed.length)+' из '+selected.length+'. Не добавлены: '+failed.slice(0,3).join('; '),true);else status('');
+  if(!failed.length)status('');
+  else if(count===1)status('Файл «'+failed[0].name+'» не добавлен: '+failed[0].why+'.',true);
+  else status('Добавлено '+(count-failed.length)+' из '+count+'. Не добавлены: '+failed.slice(0,3).map(f=>'«'+f.name+'» ('+f.why+')').join('; ')+(failed.length>3?' и ещё '+(failed.length-3):'')+'.',true);
   // The import ends here; the viewer opens the clip by itself and never holds the run button.
   if(open&&last)openFile(last);}
 
@@ -596,8 +606,8 @@
    refreshLibrary();
   }else if(p.status==='error'){
    if(btn)btn.disabled=false;
-   if(st)st.textContent='Ошибка скачивания: '+(p.error||'сбой сети');
-   status('Не удалось скачать базовый набор: '+(p.error||'сбой сети'),true);
+   if(st)st.textContent=p.error||'Скачивание прервалось.';
+   status('Базовый набор не скачан. '+(p.error||'Повторите скачивание.'),true);
   }
  }
  async function checkAssetsStatus(){
@@ -619,7 +629,7 @@
    if(r.progress)updateAssetsProgressUI(r.progress);
   }catch(e){
    if(btn)btn.disabled=false;
-   updateAssetsProgressUI({status:'error',error:e.message});
+   updateAssetsProgressUI({status:'error',error:userMessage(e)});
   }
  }
 
@@ -662,8 +672,8 @@
    // Picking a folder explicitly means «save there», not next to the source.
    if(r.isCustom&&linkFiles&&outputMode==='beside')await setOutputMode(false);
   }catch(e){
-   if(err){err.hidden=false;err.textContent=e.message;}
-   else status(e.message,true);
+   if(err){err.hidden=false;err.textContent=userMessage(e);}
+   else status(userMessage(e),true);
    throw e;
   }
  }
@@ -699,7 +709,7 @@
    const r=await api('open-root-folder',{method:'POST',data:{}});
    status('Папка открыта: '+r.path);
   }catch(e){
-   status('Не удалось открыть папку: '+e.message,true);
+   status('Не удалось открыть папку: '+why(e)+'.',true);
   }
  }
  async function setOutputMode(beside){const r=await api('set-output-mode',{method:'POST',data:{mode:beside?'beside':'folder'}});outputMode=r.outputMode;updateOutputDirUI();status(beside?'Результаты будут сохраняться рядом с исходниками.':'Результаты будут сохраняться в папку вывода: '+currentOutputRoot);}
@@ -744,7 +754,7 @@
   const field=$('cm-run-feedback');field.textContent=message;field.dataset.tone=tone;
  }
  async function run(){if(!validateFields())return;stopInlineAudio();editor.pause();const p=plan(),reason=runBlockers(p);if(reason){renderPlan(p);if(!$('cm-plan-dialog').open)$('cm-plan-dialog').showModal();status(reason,true);return;}
-  status('');runFeedback();try{await persist();}catch(e){status('Настройки не сохранены на устройстве, но задача будет запущена: '+e.message,true);}
+  status('');runFeedback();try{await persist();}catch(e){status('Настройки не сохранены на устройстве, но задача будет запущена: '+why(e)+'.',true);}
   const ids=new Set(p.included),edits={};for(const id of ids)if(workspace.edits[id])edits[id]=structuredClone(workspace.edits[id]);
   const tiktok=workspace.settings.mode==='tiktok';
   // Texts travel to the engine as pictures drawn here, one per output format.
@@ -1066,7 +1076,7 @@
  on('cm-copy-path','click',async()=>{const j=jobs.find(j=>j.id===selectedJob);await navigator.clipboard.writeText(j?.outputDir||currentOutputRoot||'');status('Путь папки скопирован.');});
  on('cm-quality-toggle','change',e=>{checkpoint('качество','setting:quality');workspace.settings.quality=e.target.checked;applyQuality(workspace.settings);syncQuality();save();updateEstimate();
   status(e.target.checked?'Качество: чище картинка, обработка медленнее.':'Скорость: самая быстрая обработка на этом компьютере.');});
- on('cm-detect-gpu','click',async()=>{$('cm-detect-gpu').disabled=true;status('Проверяем видеокарту…');try{const h=await detectHardware('?refresh=1');const readable=(h?.available||[]).map(a=>encoderNames[a]||a);$('cm-hardware').textContent=readable.length?'Доступно: '+[...new Set(readable)].join(', ')+'. CreoMaker сам выбирает самый быстрый способ.':'Видеокарта не подошла, кодирует процессор.';status('Готово: '+(encoderNames[h?.preferred]||'Процессор'));}finally{$('cm-detect-gpu').disabled=false;}});
+ on('cm-detect-gpu','click',async()=>{$('cm-detect-gpu').disabled=true;status('Проверяем видеокарту…');try{const h=await detectHardware('?refresh=1');const readable=(h?.available||[]).map(a=>encoderNames[a]||a);$('cm-hardware').textContent=readable.length?'Доступно: '+[...new Set(readable)].join(', ')+'. CreoMaker сам выбирает самый быстрый способ.':'Видеокарта не подошла, кодирует процессор.';status('Готово: '+(encoderNames[h?.preferred]||'Процессор')+(h?.busy?'. Компьютер сейчас занят, скорость сравню позже.':''));}finally{$('cm-detect-gpu').disabled=false;}});
  on('cm-remove-files','click',()=>toTrash(visibleInputs().filter(m=>workspace.selected.includes(m.id)).map(m=>m.id)));
  for(const b of document.querySelectorAll('[data-open-trash]'))b.addEventListener('click',openTrash);
  on('cm-trash-close','click',()=>$('cm-trash-dialog').close());
@@ -1088,7 +1098,7 @@
    selectedJob=jobs[0]?.id||null;
    renderJobs();
    status('Список задач очищен.');
-  }catch(e){status('Не удалось очистить список: '+e.message,true);}
+  }catch(e){status('Не удалось очистить список: '+why(e)+'.',true);}
  });
  on('cm-delete-job','click',async()=>{
   if(!selectedJob)return;
@@ -1102,7 +1112,7 @@
    selectedJob=jobs[0]?.id||null;
    renderJobs();
    status('Задача удалена из списка.');
-  }catch(e){status('Не удалось удалить задачу: '+e.message,true);}
+  }catch(e){status('Не удалось удалить задачу: '+why(e)+'.',true);}
  });
  on('cm-results','click',async e=>{const src=e.target.closest('[data-open-source]');if(src){const id=src.dataset.openSource;if(inTrash(id))fromTrash([id]);else await recall([id]);if(!known(id))throw Error('Исходный файл не найден. Возможно, его переместили или удалили.');save();window.CreoShell?.showView('edit');renderFiles();$('cm-files').querySelector(`[data-media-id="${id}"]`)?.scrollIntoView({block:'nearest'});return selectFile(id,{showEditor:true});}
   const r=e.target.closest('[data-reveal-output]');if(r){const j=jobs.find(x=>x.id===selectedJob),dir=(j?.outputDir||'').replace(/[\\/]+$/,''),sep=window.creoDesktop?.platform==='win32'?'\\':'/';if(!dir)return;if(window.creoDesktop?.revealPath)window.creoDesktop.revealPath(dir+sep+r.dataset.revealOutput);else window.creoDesktop?.openPath?.(dir);return;}
@@ -1161,9 +1171,9 @@
  on('cm-preset-form','submit',e=>{e.preventDefault();return submitPresetForm();});on('cm-preset-cancel','click',closePresetForm);
  $('cm-preset-form').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closePresetForm();}});
  on('cm-preset-update','click',async()=>{const p=workspace.userPresets.find(x=>x.id===workspace.activePreset);if(!p)return;if(!await askConfirm('Перезаписать пресет «'+p.name+'»?','Текущие параметры обработки заменят сохранённые'+(p.library?' вместе с выбранными хвостами и музыкой':'')+'.','Перезаписать'))return;
-  workspace.userPresets=P.updatePreset(workspace.userPresets,p.id,workspace.settings,p.library?layers():undefined);renderPresets();try{await persist();status('Пресет «'+p.name+'» обновлён.');}catch(e){status('Пресет обновлён, но не сохранён на устройстве: '+e.message,true);}});
+  workspace.userPresets=P.updatePreset(workspace.userPresets,p.id,workspace.settings,p.library?layers():undefined);renderPresets();try{await persist();status('Пресет «'+p.name+'» обновлён.');}catch(e){status('Пресет обновлён, но не сохранён на устройстве: '+why(e)+'.',true);}});
  on('cm-preset-delete','click',async()=>{const p=workspace.userPresets.find(x=>x.id===workspace.activePreset);if(!p)return;if(!await askConfirm('Удалить пресет «'+p.name+'»?','Текущие настройки и прошлые результаты не изменятся.','Удалить',true))return;
-  workspace.userPresets=P.deletePreset(workspace.userPresets,p.id);workspace.activePreset=undefined;renderPresets();try{await persist();status('Пресет удалён.');}catch(e){status('Пресет удалён, но изменение не сохранено: '+e.message,true);}});
+  workspace.userPresets=P.deletePreset(workspace.userPresets,p.id);workspace.activePreset=undefined;renderPresets();try{await persist();status('Пресет удалён.');}catch(e){status('Пресет удалён, но изменение не сохранено: '+why(e)+'.',true);}});
  /* Every hidden player falls silent: collapsing «Оригинал со звуком» pauses it, and so does leaving the view. */
  function stopPlayback({keepLibrary=false}={}){if(!keepLibrary)stopInlineAudio();editor.pause();$('ed-mixer').open=false;if($('cm-player-dialog').open)$('cm-player-dialog').close();}
  window.addEventListener('beforeunload',e=>{if(settingsDirty||importTask){e.preventDefault();e.returnValue='';}});

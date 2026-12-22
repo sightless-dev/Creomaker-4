@@ -4,7 +4,8 @@
    A graphics card is not always faster: the frames first have to travel to it, and an old card can lose to a new
    processor. So «Авто» measures the real work once (decode a 1080×1920 clip, scale, encode, several encodes side by
    side) and remembers the result until FFmpeg changes or a month has passed. The measurement waits for a quiet
-   moment: an export never waits for it and starts with the graphics card if one works. */
+   moment: an export never waits for it and starts with the graphics card if one works. A result from a computer that
+   was busy with something else is thrown away: an antivirus once made a Radeon look nine times slower than it is. */
 const fs = require('node:fs/promises');
 const { statSync } = require('node:fs');
 const path = require('node:path');
@@ -13,6 +14,8 @@ const crypto = require('node:crypto');
 
 const VERSION = 1, MONTH = 30 * 86400000;
 const CLIP_FRAMES = 240, WARM_FRAMES = 24, TYPICAL_FRAMES = 600;
+/** Share of the processor that other programs may use, and the longest believable start of FFmpeg in seconds. */
+const BUSY = .3, SLOW_START = 3;
 
 const candidates = platform => platform === 'darwin' ? ['h264_videotoolbox'] : platform === 'win32' ? ['h264_nvenc', 'h264_amf', 'h264_qsv'] : ['h264_nvenc', 'h264_vaapi', 'h264_qsv'];
 
@@ -48,21 +51,35 @@ async function detect(engine, { settings, refresh = false } = {}) {
   return { ...result, measured: !available.length };
 }
 
+/** How much of the processor is in use, 0…1, over half a second. */
+async function processorLoad(ms = 500) {
+  const count = () => os.cpus().reduce(([busy, all], { times: t }) => { const total = t.user + t.nice + t.sys + t.idle + t.irq; return [busy + total - t.idle, all + total]; }, [0, 0]);
+  const before = count();
+  await new Promise(done => setTimeout(done, ms));
+  const after = count(), all = after[1] - before[1];
+  return all > 0 ? (after[0] - before[0]) / all : 0;
+}
+
 /** Times the working GPU encoders against the processor and remembers the order. It takes some seconds of a busy
-    processor, so it runs at a low priority, and `signal` ends it as soon as there is real work to do. */
-async function compare(engine, { available }, { settings, slots, signal }) {
-  const order = [...available, 'libx264'], speed = await measure(engine, order, { settings, slots, signal });
+    processor, so it runs at a low priority, and `signal` ends it as soon as there is real work to do. On a computer that
+    has other work nothing is remembered: `busy` asks to come back later. */
+async function compare(engine, hardware, { settings, slots, signal }) {
+  const { available } = hardware, order = [...available, 'libx264'], speed = await measure(engine, order, { settings, slots, signal });
+  if (!speed) return { ...hardware, measured: false, busy: true };
   if (Object.keys(speed).length) order.sort((a, b) => (speed[a] ? estimate(speed[a]) : Infinity) - (speed[b] ? estimate(speed[b]) : Infinity));
   const result = { available, preferred: order[0], order, speed };
   await remember(engine, settings, result);
   return { ...result, measured: true };
 }
 
-/** {encoder: {rate, start, parallel}}: frames per second of all parallel encodes together and seconds of start-up. */
+/** {encoder: {rate, start, parallel}}: frames per second of all parallel encodes together and seconds of start-up.
+    Nothing when other programs had the processor before, between or after the encodes. */
 async function measure(engine, encoders, { settings, slots, signal }) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'creomaker-speed-')), clip = path.join(dir, 'clip.mp4'), speed = {};
   const within = ms => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+  const load = engine.processorLoad || processorLoad;
   try {
+    if (await load() > BUSY) return null;
     await engine.run('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30,noise=alls=5:allf=t', '-frames:v', String(CLIP_FRAMES), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', clip], { background: true, signal: within(60000) });
     for (const encoder of encoders) {
       try {
@@ -76,6 +93,7 @@ async function measure(engine, encoders, { settings, slots, signal }) {
         const warm = await time(WARM_FRAMES), full = await time(CLIP_FRAMES), rate = parallel * (CLIP_FRAMES - WARM_FRAMES) / Math.max(.05, full - warm);
         speed[encoder] = { rate: Math.round(rate), start: Math.round(Math.max(0, warm - WARM_FRAMES * parallel / rate) * 1000) / 1000, parallel };
       } catch (error) { if (signal?.aborted) throw error; }
+      if (speed[encoder]?.start > SLOW_START || await load() > BUSY) return null;
     }
     return speed;
   } finally { await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); }

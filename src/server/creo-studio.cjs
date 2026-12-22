@@ -8,6 +8,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const Filters = require('./creo-filters.cjs');
+const { move } = require('./creo-files.cjs');
+const { reason, plain } = require('./creo-errors.cjs');
 
 const DAY = 86400e3;
 const sha1 = value => crypto.createHash('sha1').update(value).digest('hex');
@@ -41,7 +43,7 @@ class Overlays {
       await fsp.mkdir(this.dir, { recursive: true });
       const part = file + '.' + crypto.randomUUID() + '.part';
       await fsp.writeFile(part, data);
-      await fsp.rename(part, file);
+      await move(part, file);
     }
     return id;
   }
@@ -104,7 +106,7 @@ class Waves {
         if (child.killed) return reject(Error('Чтение звука остановлено.'));
         if (count) peaks.push(Math.round(max / 327.68));
         // A damaged ending still leaves a useful wave.
-        if (code && !peaks.length) reject(Error('Не удалось прочитать звук: ' + (error.trim().split('\n').at(-1) || code)));
+        if (code && !peaks.length) reject(Error('Не удалось прочитать звук: ' + reason('FFmpeg: ' + (error.trim() || code)) + '.'));
         else resolve(peaks);
       });
     });
@@ -125,7 +127,7 @@ class Proxies {
     const entry = { state: 'working', progress: 0 };
     this.state.set(file, entry);
     this.queue = this.queue.catch(() => {}).then(() => this.make(source, file, entry))
-      .then(() => this.state.delete(file), error => Object.assign(entry, { state: 'failed', error: error.message }));
+      .then(() => this.state.delete(file), error => Object.assign(entry, { state: 'failed', error: plain(error) }));
     return entry;
   }
   async make(source, file, entry) {
@@ -141,7 +143,7 @@ class Proxies {
         '-vf', [small, ...(mapped ? [Filters.toneMap(hdr)] : []), 'format=yuv420p'].join(','), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '25', '-g', '12', '-bf', '0',
         '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-movflags', '+faststart', part],
         { duration: probe.duration, progress: value => { entry.progress = value; } });
-      await fsp.rename(part, file);
+      await move(part, file);
     } finally { await fsp.rm(part, { force: true }).catch(() => {}); }
     await prune(this.dir, { bytes: 4 * 1024 ** 3, days: 30 });
   }

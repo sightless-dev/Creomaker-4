@@ -5,6 +5,8 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { move } = require('./creo-files.cjs');
+const { reason: why } = require('./creo-errors.cjs');
 
 const VERSION = 1;
 const SAMPLE_RATE = 44100;
@@ -54,7 +56,7 @@ function decode(engine, file, seek, args, signal) {
       signal?.removeEventListener('abort', abort);
       if (signal?.aborted) return reject(Error('Проверка остановлена.'));
       if (oversized) return reject(Error('Превышен размер выборки проверки.'));
-      if (code !== 0) return reject(Error('Не удалось декодировать выборку. ' + error.trim()));
+      if (code !== 0) return reject(Error('Не удалось прочитать файл для проверки: ' + why('FFmpeg: ' + (error.trim() || code)) + '.'));
       resolve(Buffer.concat(chunks));
     });
   });
@@ -254,7 +256,7 @@ async function verify(engine, sourceFile, outputFile, options, baseline, signal)
     await fsp.mkdir(options.reportDir,{recursive:true});
     const file=path.join(options.reportDir,name);
     await fsp.writeFile(file+'.tmp',JSON.stringify(report,null,2));
-    await fsp.rename(file+'.tmp',file);
+    await move(file+'.tmp',file);
   }
   return { ...result, version: VERSION, report: name, sourceSha256: source.sha256, outputSha256: output.sha256 };
 }

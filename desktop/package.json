@@ -31,6 +31,7 @@
     },
     "files": [
       "main.cjs",
+      "files.cjs",
       "preload.cjs",
       "selftest.cjs",
       "splash.html",

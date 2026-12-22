@@ -3,6 +3,6 @@
   "version": "1.3.0",
   "private": true,
   "description": "Independent local CreoMaker video workspace",
-  "scripts": { "start": "node server.cjs", "test": "node --test tests/creo-timeline.test.cjs tests/creo-profiles.test.cjs tests/creo-engine.test.cjs tests/creo-encoders.test.cjs tests/creo-render.test.cjs tests/creo-studio.test.cjs tests/creo-verification.test.cjs tests/creo-workflow.test.cjs tests/linked-files.test.cjs tests/output-dir.test.cjs tests/tiktok.test.cjs tests/gpu-decode.test.cjs tests/user-library.test.cjs tests/creo-assets-manager.test.cjs" },
+  "scripts": { "start": "node server.cjs", "test": "node --test tests/creo-timeline.test.cjs tests/creo-profiles.test.cjs tests/creo-engine.test.cjs tests/creo-encoders.test.cjs tests/creo-render.test.cjs tests/creo-studio.test.cjs tests/creo-verification.test.cjs tests/creo-workflow.test.cjs tests/linked-files.test.cjs tests/output-dir.test.cjs tests/tiktok.test.cjs tests/gpu-decode.test.cjs tests/user-library.test.cjs tests/creo-assets-manager.test.cjs tests/creo-errors.test.cjs tests/desktop-files.test.cjs" },
   "engines": { "node": ">=22" }
 }

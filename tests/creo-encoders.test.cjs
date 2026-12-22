@@ -11,12 +11,13 @@ const { createCreoAPI } = require('../src/server/creo-api.cjs');
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
-/** An engine with one working graphics card whose FFmpeg only takes time: `full` ms for the long test encode. */
-async function computer(name, { cards = ['h264_amf'], full = { h264_amf: 60, libx264: 20 } } = {}) {
+/** An engine with one working graphics card whose FFmpeg only takes time: `full` ms for the long test encode. `load` is
+    what other programs take of the processor, one number for every look at it. */
+async function computer(name, { cards = ['h264_amf'], full = { h264_amf: 60, libx264: 20 }, load = [] } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'creomaker-encoders-' + name + '-')), calls = [];
   const start = () => {
     const engine = new Engine(path.resolve(__dirname, '..'));
-    engine.platform = 'win32'; engine.cores = 12; engine.dataDir = dir;
+    engine.platform = 'win32'; engine.cores = 12; engine.dataDir = dir; engine.processorLoad = async () => load.shift() || 0;
     engine.run = (tool, args, { signal, background = false } = {}) => new Promise((resolve, reject) => {
       const encoder = args[args.indexOf('-c:v') + 1], quick = args.some(arg => /^testsrc2=size=320x240/.test(arg)), frames = Number(args[args.indexOf('-frames:v') + 1]);
       calls.push({ encoder, kind: quick ? 'check' : args.includes('-y') ? 'clip' : 'speed', background });
@@ -60,6 +61,21 @@ test('an interrupted comparison leaves nothing behind and runs again later', asy
     await assert.rejects(fs.access(pc.file), 'half a comparison is not remembered');
     assert.deepEqual([(await engine.hardware()).preferred, (await engine.hardware()).measured], ['h264_amf', false]);
   } finally { await pc.done(); }
+});
+
+test('a comparison on a computer that is busy with something else is thrown away and repeated later', async () => {
+  for (const [name, load, encodes] of [['before', [.9], []], ['between', [0, .6], ['h264_amf']], ['after', [0, 0, .4], ['h264_amf', 'libx264']]]) {
+    const pc = await computer('busy-' + name, { load });
+    try {
+      const engine = pc.start(), result = await engine.compareEncoders();
+      assert.deepEqual([result.preferred, result.measured, result.busy], ['h264_amf', false, true], name);
+      assert.deepEqual([...new Set(pc.calls.filter(call => call.kind === 'speed').map(call => call.encoder))], encodes);
+      await assert.rejects(fs.access(pc.file), 'not remembered for a month');
+      const later = await engine.compareEncoders();
+      assert.deepEqual([later.preferred, later.measured, later.busy], ['libx264', true, undefined], 'measured in peace');
+      assert.equal(JSON.parse(await fs.readFile(pc.file, 'utf8')).result.busy, undefined);
+    } finally { await pc.done(); }
+  }
 });
 
 test('an old result keeps its order until the next comparison; without a card there is nothing to compare', async () => {

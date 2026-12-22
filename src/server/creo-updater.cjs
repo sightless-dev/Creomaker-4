@@ -5,6 +5,8 @@ const path = require('node:path');
 const https = require('node:https');
 const http = require('node:http');
 const zlib = require('node:zlib');
+const { move } = require('./creo-files.cjs');
+const { reason: why } = require('./creo-errors.cjs');
 
 const DEFAULT_REPO = 'sightless-dev/Creomaker-4';
 const DEFAULT_BRANCH = 'main';
@@ -55,7 +57,7 @@ function fetchBuffer(urlStr, { timeout = 20000, redirects = 5, headers = {} } = 
       res.on('error', reject);
     });
     req.on('timeout', () => req.destroy(Error('Превышено время ожидания ответа от GitHub.')));
-    req.on('error', err => reject(Error('Не удалось подключиться к GitHub: ' + err.message)));
+    req.on('error', reject);
   });
 }
 
@@ -196,7 +198,7 @@ async function fetchRemoteInfo() {
   }
 
   if (!remoteVersion && !remoteSha) {
-    const reason = pkgRes.status === 'rejected' ? pkgRes.reason?.message : 'нет ответа от репозитория';
+    const reason = pkgRes.status === 'rejected' ? why(pkgRes.reason) : 'нет ответа от репозитория';
     throw Error('Не удалось проверить обновления на GitHub (' + reason + ').');
   }
   return { remoteVersion, remoteSha, remoteTime, message, repo, branch };
@@ -269,7 +271,7 @@ async function applyUpdate(root) {
     if (entry.relPath.endsWith('.command')) {
       await fs.chmod(tmp, 0o755).catch(() => {});
     }
-    await fs.rename(tmp, dest);
+    await move(tmp, dest);
     if (['start.cmd', 'Start CreoMaker.cmd', 'Start CreoMaker.command'].includes(entry.relPath) && path.basename(root) === 'app') {
       const parentDest = path.join(path.dirname(root), entry.relPath);
       await fs.copyFile(dest, parentDest).catch(() => {});
@@ -294,7 +296,7 @@ async function applyUpdate(root) {
   };
   const metaTmp = path.join(root, META_FILE + '.tmp');
   await fs.writeFile(metaTmp, JSON.stringify(meta, null, 2));
-  await fs.rename(metaTmp, path.join(root, META_FILE));
+  await move(metaTmp, path.join(root, META_FILE));
 
   return {
     ok: true,

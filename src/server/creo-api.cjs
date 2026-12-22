@@ -7,6 +7,8 @@ const {bundledLibrary,ensureUserLibrary,userGroups,userFolderFor}=require('./cre
 const Updater=require('./creo-updater.cjs');
 const AssetsManager=require('./creo-assets-manager.cjs');
 const {Overlays,Waves,Proxies}=require('./creo-studio.cjs');
+const {move}=require('./creo-files.cjs');
+const {reason,plain,details}=require('./creo-errors.cjs');
 const mime={'.mp4':'video/mp4','.m4v':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mts':'video/mp2t','.m2ts':'video/mp2t','.ts':'video/mp2t','.mpg':'video/mpeg','.mpeg':'video/mpeg','.wmv':'video/x-ms-wmv','.flv':'video/x-flv','.3gp':'video/3gpp','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.opus':'audio/ogg','.flac':'audio/flac','.aif':'audio/aiff','.aiff':'audio/aiff','.wma':'audio/x-ms-wma','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.bmp':'image/bmp','.tif':'image/tiff','.tiff':'image/tiff'};
 const validId=v=>typeof v==='string'&&/^[\p{L}\p{N}._-]{1,140}$/u.test(v)&&!v.includes('..')&&path.basename(v)===v;
 // Folder names follow the modes as the interface names them and end with the local date and time,
@@ -64,14 +66,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   writeChain=writeChain.catch(()=>{}).then(async()=>{
    const temp=file+'.tmp';
    await fsp.writeFile(temp,JSON.stringify(value));
-   for(let attempt=0;;attempt++){
-    try{await fsp.rename(temp,file);return;}
-    catch(error){
-     // Windows can briefly lock a file being read or scanned.
-     if(process.platform!=='win32'||!['EPERM','EACCES','EBUSY'].includes(error.code)||attempt===4)throw error;
-     await new Promise(resolve=>setTimeout(resolve,15*2**attempt));
-    }
-   }
+   await move(temp,file);
   });
   return writeChain;
  };
@@ -214,9 +209,9 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
  }
  function startJob(job,request,folder){
    const ctrl=new AbortController();active={id:job.id,ctrl,request};comparison?.ctrl.abort();job.status='running';job.label='Запуск';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
-   engine.process(request,resolveMedia,folder,{signal:ctrl.signal,reportDir:stateDir(job),resolveOverlay:id=>overlays.resolve(id),onUpdate:u=>{job.progress=Math.max(job.progress,u.progress);if(u.total)job.total=u.total;job.active=u.active;const completedFile=u.outputs.length>job.outputs.length;const checkChanged=u.outputs.some(output=>verifiedStates.get(output.name)!==output.verification?.status);for(const output of u.outputs)verifiedStates.set(output.name,output.verification?.status);job.outputs=u.outputs;if(completedFile||checkChanged)persistJob(structuredClone(job)).catch(e=>{job.error='Не удалось записать историю: '+e.message;ctrl.abort();});job.label=u.label;if(lastLog!==u.label){job.logs.push({time:new Date().toISOString(),text:u.label});job.logs=job.logs.slice(-250);lastLog=u.label;}if(Date.now()-last>300){last=Date.now();broadcast(job);}}})
+   engine.process(request,resolveMedia,folder,{signal:ctrl.signal,reportDir:stateDir(job),resolveOverlay:id=>overlays.resolve(id),onUpdate:u=>{job.progress=Math.max(job.progress,u.progress);if(u.total)job.total=u.total;job.active=u.active;const completedFile=u.outputs.length>job.outputs.length;const checkChanged=u.outputs.some(output=>verifiedStates.get(output.name)!==output.verification?.status);for(const output of u.outputs)verifiedStates.set(output.name,output.verification?.status);job.outputs=u.outputs;if(completedFile||checkChanged)persistJob(structuredClone(job)).catch(e=>{job.error='Не удалось записать историю: '+reason(e)+'.';ctrl.abort();});job.label=u.label;if(lastLog!==u.label){job.logs.push({time:new Date().toISOString(),text:u.label});job.logs=job.logs.slice(-250);lastLog=u.label;}if(Date.now()-last>300){last=Date.now();broadcast(job);}}})
    .then(outputs=>{job.outputs=outputs;job.status='completed';job.progress=1;const warnings=outputs.filter(output=>['warning','unavailable'].includes(output.verification?.status)).length;job.label=warnings?'Файлы сохранены. Проверка с замечаниями · '+warnings:'Готово. Все файлы сохранены локально.';})
-   .catch(e=>{job.status=ctrl.signal.aborted&&!job.error?'cancelled':'failed';job.error=job.error||e.message;job.label=job.status==='cancelled'?(job.outputs.length?'Остановлено. Готовые файлы сохранены.':'Остановлено.'):'Обработка завершилась с ошибкой. Готовые файлы сохранены.';job.logs.push({time:new Date().toISOString(),text:job.label});})
+   .catch(e=>{job.status=ctrl.signal.aborted&&!job.error?'cancelled':'failed';job.error=job.error||plain(e);job.label=job.status==='cancelled'?(job.outputs.length?'Остановлено. Готовые файлы сохранены.':'Остановлено.'):job.outputs.length?'Экспорт завершён с ошибкой.':'Экспорт не удался.';for(const text of [...job.status==='failed'?details(e):[],job.label])job.logs.push({time:new Date().toISOString(),text});})
    .finally(async()=>{active=null;await persistJob(job).catch(()=>{});broadcast(job);drain();});
  }
  function drain(){if(active||starting||!queue.length)return;const next=queue.shift();startJob(next.job,next.request,next.folder);persistJob(next.job).catch(()=>{});for(const q of queue)broadcast(q.job);}
@@ -272,7 +267,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
      const testFile=path.join(target,'.creo-write-test-'+Date.now());
      await fsp.writeFile(testFile,'creo');
      await fsp.unlink(testFile);
-    }catch(err){throw Error('Не удалось получить доступ к папке ('+err.message+'). Проверьте путь и права записи.');}
+    }catch(err){throw Error('Папка не подходит: '+reason(err)+'.');}
     results=target;await saveConfig();
     json(res,200,{ok:true,outputRoot:results,defaultOutputRoot:defaultResults,isCustom:true});return true;
    }
@@ -314,7 +309,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     AssetsManager.startDownload(assetRoot,{
      onProgress:p=>broadcastAssets(p),
      onComplete:async()=>{await refreshLibrary();broadcastAssets({status:'ready',percent:100,message:'Готово'});},
-     onError:err=>broadcastAssets({status:'error',error:err.message})
+     onError:err=>broadcastAssets({status:'error',error:plain(err)})
     }).catch(()=>{});
     json(res,202,await AssetsManager.getStatus(assetRoot));
     return true;
@@ -331,7 +326,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     const kind=url.searchParams.get('kind'),name=path.basename(url.searchParams.get('name')||'').replace(/[\x00-\x1f]/g,''),ext=path.extname(name).toLowerCase();
     const allowed=allowedExts(kind);if(!allowed.includes(ext))throw Error('Этот тип файла не подходит для выбранной группы.');
     const id=crypto.randomUUID(),file=path.join(uploads,id+ext),temp=file+'.part';let size=0;importCount++;
-    try{await pipeline(req,new Transform({transform(chunk,_,cb){size+=chunk.length;if(size>8*1024**3)return cb(Error('Один файл — максимум 8 ГБ.'));cb(null,chunk);}}),fs.createWriteStream(temp,{flags:'wx'}));await fsp.rename(temp,file);const probe=await engine.probe(file);if(['inputs','tails','intros'].includes(kind)&&!probe.width||['music','tailMusic'].includes(kind)&&!probe.audio)throw Error('В файле нет нужного видео или аудио потока.');const m={id,name,kind,size,path:file,probe};media.set(id,m);await saveMedia();json(res,201,publicMedia(m));}
+    try{await pipeline(req,new Transform({transform(chunk,_,cb){size+=chunk.length;if(size>8*1024**3)return cb(Error('Один файл — максимум 8 ГБ.'));cb(null,chunk);}}),fs.createWriteStream(temp,{flags:'wx'}));await move(temp,file);const probe=await engine.probe(file);if(['inputs','tails','intros'].includes(kind)&&!probe.width||['music','tailMusic'].includes(kind)&&!probe.audio)throw Error('В файле нет нужного видео или аудио потока.');const m={id,name,kind,size,path:file,probe};media.set(id,m);await saveMedia();json(res,201,publicMedia(m));}
     catch(e){await fsp.unlink(temp).catch(()=>{});if(!media.has(id))await fsp.unlink(file).catch(()=>{});throw e;}finally{importCount--;}
     return true;
    }
@@ -419,7 +414,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
      if(sourceDir){
       const beside=path.join(sourceDir,'CreoMaker');
       try{await fsp.mkdir(beside,{recursive:true});const probeFile=path.join(beside,'.creo-write-test-'+crypto.randomUUID());await fsp.writeFile(probeFile,'creo');await fsp.unlink(probeFile);root=beside;}
-      catch(e){note='Не удалось сохранить рядом с исходником ('+sourceDir+': '+(e.code||e.message)+'). Результаты сохраняются в папку вывода: '+results;}
+      catch(e){note='Не удалось сохранить рядом с исходником ('+sourceDir+': '+reason(e)+'). Результаты сохраняются в папку вывода: '+results;}
      }
      const baseId=generateJobFolder({createdAt:new Date(),mode:s.mode,inputs:resolvedInputs,tag:s.nameTag,preset:request.presetName});
      let id=baseId,suffix=1;
@@ -495,7 +490,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     json(res,200,{ok:true,path:folder});return true;
    }
    json(res,404,{error:'Неизвестная операция CreoMaker.'});
-  }catch(e){if(!res.headersSent&&!res.destroyed)json(res,400,{error:e.message});else if(!res.destroyed)res.end();}
+  }catch(e){if(!res.headersSent&&!res.destroyed)json(res,400,{error:plain(e),reason:reason(e)});else if(!res.destroyed)res.end();}
   return true;
  }
  return {handle,ready,summaryJobs:()=>[...jobs.values()].map(j=>({id:'creo:'+j.id,kind:'creo',status:j.status})),close(){queue.length=0;active?.ctrl.abort();comparison?.ctrl.abort();engine.stop?.();for(const c of clients)c.end();clients.clear();}};
