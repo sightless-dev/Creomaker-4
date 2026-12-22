@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('creoDesktop', {
   setTheme: theme => ipcRenderer.invoke('window:set-theme', theme),
   showMenu: pos => ipcRenderer.invoke('window:show-menu', pos),
   toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
+  // 'enabled' when a graphics card draws the window.
+  drawing: () => ipcRenderer.invoke('window:drawing'),
   // Export state for the taskbar: { progress: 0–1 } while something runs, null when idle.
   setWork: work => ipcRenderer.invoke('window:set-work', work),
   // System notification, shown only when the window is in the background.

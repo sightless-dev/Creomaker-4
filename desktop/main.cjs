@@ -51,6 +51,8 @@ let openedFiles = [];      // files dropped on the app icon before the window wa
 let uiReady = false;
 let splashDone = Promise.resolve();
 const logLines = [];
+// Chromium knows whether a graphics card draws the window only after this event.
+const gpuKnown = new Promise(done => { app.once('gpu-info-update', done); setTimeout(done, 10000); });
 
 function log(...parts) {
   const line = new Date().toISOString() + ' ' + parts.join(' ');
@@ -398,6 +400,7 @@ function registerIPC() {
     if (!mainWindow) return;
     if (mainWindow.isMaximized()) mainWindow.unmaximize(); else mainWindow.maximize();
   });
+  ipcMain.handle('window:drawing', async () => { await gpuKnown; return app.getGPUFeatureStatus().gpu_compositing; });
   ipcMain.handle('window:set-work', (_event, work) => setWork(work));
   ipcMain.handle('window:notify', (_event, message) => {
     if (!mainWindow || mainWindow.isFocused() || SELFTEST_DIR || !Notification.isSupported()) return;

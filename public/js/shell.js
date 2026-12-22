@@ -14,11 +14,7 @@
 
   // Without a usable graphics card the processor draws the window. Blurring under a running video takes a third of
   // the frames there, so floating layers become solid.
-  requestIdleCallback(() => {
-    const gl = document.createElement('canvas').getContext('webgl', { failIfMajorPerformanceCaveat: true, powerPreference: 'low-power' });
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    root.classList.toggle('is-solid', !gl);
-  });
+  desktop?.drawing?.().then(state => root.classList.toggle('is-solid', state !== 'enabled')).catch(() => {});
 
   document.addEventListener('DOMContentLoaded', () => {
     const app = $('app');
