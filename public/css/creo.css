@@ -146,6 +146,9 @@ input[type=checkbox].cm-check:indeterminate { background: var(--fill-hover) line
 /* The name keeps its place under the mouse, only its end fades below the button. */
 .cm-file:hover .cm-file-text, .cm-file:has(.cm-file-remove:focus-visible) .cm-file-text { mask-image: linear-gradient(to left, transparent 24px, #000 44px); }
 .cm-source-actions { display: flex; align-items: center; gap: 4px; padding: 0 8px 6px 16px; flex: none; }
+/* The word stands where the frames of the rows below begin. */
+.cm-check-all { display: inline-flex; align-items: center; gap: 6px; height: 26px; color: var(--text-2); font-size: 12.5px; font-weight: 520; }
+.cm-check-all:hover { color: var(--text); }
 .cm-trash-button { font-variant-numeric: tabular-nums; }
 
 /* ================= Inspector ================= */

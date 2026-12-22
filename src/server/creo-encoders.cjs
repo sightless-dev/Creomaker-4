@@ -73,13 +73,15 @@ async function compare(engine, hardware, { settings, slots, signal }) {
 }
 
 /** {encoder: {rate, start, parallel}}: frames per second of all parallel encodes together and seconds of start-up.
-    Nothing when other programs had the processor before, between or after the encodes. */
+    Nothing when other programs had the processor before, between or after the encodes. The test clip always lies in the
+    same place, so what a program closed in the middle left there goes away with the next attempt. */
 async function measure(engine, encoders, { settings, slots, signal }) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'creomaker-speed-')), clip = path.join(dir, 'clip.mp4'), speed = {};
+  const dir = path.join(engine.dataDir || os.tmpdir(), 'creomaker-speed'), clip = path.join(dir, 'clip.mp4'), speed = {};
   const within = ms => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
   const load = engine.processorLoad || processorLoad;
   try {
     if (await load() > BUSY) return null;
+    await fs.mkdir(dir, { recursive: true });
     await engine.run('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30,noise=alls=5:allf=t', '-frames:v', String(CLIP_FRAMES), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', clip], { background: true, signal: within(60000) });
     for (const encoder of encoders) {
       try {

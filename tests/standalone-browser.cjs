@@ -169,6 +169,10 @@ const GRID = [36, 64];
     await page.setInputFiles('#cm-pick-music', { name: 'own.m4a', mimeType: 'audio/mp4', buffer: await fs.readFile(path.join(music, 'track.m4a')) });
     await until(async () => await files() === 2 && await count('#cm-music-list .cm-track') === 2, 'the second clip and the music are added');
     assert.match(await text('#cm-toasts'), /Добавлено 1 из 2\. Не добавлены: «broken\.mp4» \(файл повреждён или скачан не до конца\)\./);
+    // The word «Все» belongs to the check box, only the button at the other end of the row removes files.
+    const word = { position: { x: 34, y: 13 } }, marks = async () => [await files(), await count('#cm-files input:checked'), await text('#cm-remove-files')];
+    await page.click('.cm-check-all', word); assert.deepEqual(await marks(), [2, 0, 'Убрать']);
+    await page.click('.cm-check-all', word); assert.deepEqual(await marks(), [2, 2, 'Убрать все']);
     await remove('second.mp4'); await bin.click();
     assert.equal(await uploads(), 3, 'a removed file waits in the trash');
     await shot('trash');

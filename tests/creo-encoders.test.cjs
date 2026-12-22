@@ -52,13 +52,15 @@ test('an export starts with the working graphics card and does not wait for the 
 test('an interrupted comparison leaves nothing behind and runs again later', async () => {
   const pc = await computer('stop', { full: { h264_amf: 5000, libx264: 5000 } });
   try {
+    await fs.mkdir(path.join(pc.dir, 'creomaker-speed'));
+    await fs.writeFile(path.join(pc.dir, 'creomaker-speed', 'clip.mp4'), 'left by a program that was closed in the middle');
     const engine = pc.start(), ctrl = new AbortController(), comparing = engine.compareEncoders(ctrl.signal);
     while (!pc.calls.some(call => call.kind !== 'check')) await sleep(1);
     const from = performance.now();
     ctrl.abort();
     await assert.rejects(comparing);
     assert.ok(performance.now() - from < 1000, 'stops at once');
-    await assert.rejects(fs.access(pc.file), 'half a comparison is not remembered');
+    assert.deepEqual(await fs.readdir(pc.dir), [], 'no test clip and no half of a comparison');
     assert.deepEqual([(await engine.hardware()).preferred, (await engine.hardware()).measured], ['h264_amf', false]);
   } finally { await pc.done(); }
 });
