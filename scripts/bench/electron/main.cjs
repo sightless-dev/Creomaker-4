@@ -12,7 +12,7 @@ app.whenReady().then(async () => {
   win.webContents.on('console-message', (event, level, message) => console.log('[page]', event.message ?? message));
   const done = new Promise(resolve => ipcMain.once('done', (_event, result) => resolve(result)));
   await win.loadFile(path.join(__dirname, 'bench.html'), { query: { clip: arg('clip'), seconds: arg('seconds') || '0' } });
-  const result = await Promise.race([done, new Promise(resolve => setTimeout(() => resolve({ error: 'timeout' }), 240000))]);
+  const result = await Promise.race([done, new Promise(resolve => setTimeout(() => resolve({ error: 'timeout' }), 900000))]);
   result.versions = { electron: process.versions.electron, chrome: process.versions.chrome };
   result.gpu = await app.getGPUInfo('basic').then(info => (info.gpuDevice || []).map(d => ({ vendorId: d.vendorId, deviceId: d.deviceId, active: d.active }))).catch(e => String(e));
   result.gpuFeatures = app.getGPUFeatureStatus();
