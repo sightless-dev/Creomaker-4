@@ -111,6 +111,11 @@
 .cm-track [data-play-track]:hover { background: var(--fill-hover); }
 .cm-track [data-play-track].is-playing { background: var(--accent-grad); color: #fff; box-shadow: var(--accent-glow); }
 .cm-track.is-playing .cm-track-name { color: var(--accent); }
+/* Only what the user added with the button can be removed here; the rest are files of the folder. */
+.cm-track-remove { opacity: 0; transition: opacity .15s; }
+.cm-track:hover .cm-track-remove, .cm-track-remove:focus-visible { opacity: 1; }
+/* Files from the folder have no cross: the buttons of all rows stay in one column. */
+.cm-tracks:not(.cm-tiles):has(.cm-track-remove) .cm-track:not(:has(.cm-track-remove))::after { content: ""; flex: none; width: 28px; }
 
 /* Tails and intros are pictures: tiles in playing order, dragged to reorder. Everything over the picture shares its cell. */
 .cm-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 4px; max-height: none; padding: 0 10px 8px; }
@@ -126,6 +131,8 @@
 .cm-tiles .cm-track-name small:empty { display: none; }
 .cm-track-order { display: grid; place-items: center; place-self: start end; min-width: 20px; height: 20px; margin: 6px; padding: 0 5px; border-radius: 999px; background: rgba(12, 12, 18, 0.62); color: #fff; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; pointer-events: none; }
 .cm-tiles .cm-badge-missing { place-self: end center; margin-bottom: 8px; }
+.cm-tiles .cm-track .cm-track-remove { place-self: start end; width: 24px; height: 24px; margin: 4px; background: rgba(12, 12, 18, 0.72); color: #fff; }
+.cm-tiles .cm-track:hover:has(.cm-track-remove) .cm-track-order { opacity: 0; }
 .cm-tiles .cm-track [data-play-track] { place-self: center; width: 36px; height: 36px; background: rgba(20, 20, 26, 0.5); color: #fff; opacity: 0; transition: opacity .15s; }
 .cm-tiles .cm-track:hover [data-play-track], .cm-tiles .cm-track [data-play-track]:focus-visible { opacity: 1; }
 /* The mouse drags; the arrows are for the keyboard. */
@@ -455,6 +462,14 @@ dialog.cm-plan-modal { width: min(94vw, 620px); }
 .cm-plan-item.is-skipped { opacity: 0.6; }
 .cm-plan-item ul { margin: 0 0 6px; padding: 0 12px 0 28px; color: var(--muted); font-size: 11.5px; }
 .cm-plan-actions { margin-top: 14px; justify-content: flex-end; }
+
+dialog.cm-trash-modal { width: min(94vw, 560px); }
+.cm-trash-list { max-height: 56vh; margin: 0 -8px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.cm-trash-item { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 5px 8px; border-radius: 12px; content-visibility: auto; contain-intrinsic-height: 50px; }
+.cm-trash-item:hover { background: var(--fill); }
+.cm-trash-size { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cm-trash-actions { margin-top: 14px; justify-content: flex-end; }
+.cm-trash-actions .hint { flex: 1; min-width: 0; }
 
 dialog.cm-confirm-modal { width: min(92vw, 400px); }
 .cm-confirm-modal h2 { font-size: 15px; font-weight: 680; margin-bottom: 6px; }

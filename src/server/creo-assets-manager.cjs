@@ -171,7 +171,7 @@ function startDownload(assetRoot, { onProgress, onComplete, onError } = {}) {
     const tmpZip = path.join(assetRoot, '.assets-download-' + process.pid + '.zip');
 
     try {
-      update({ status: 'connecting', message: 'Запрос на скачивание библиотеки…' });
+      update({ status: 'connecting', message: 'Соединение с сервером…' });
 
       await new Promise((resolve, reject) => {
         function get(urlStr, redirects = 5) {
@@ -186,7 +186,7 @@ function startDownload(assetRoot, { onProgress, onComplete, onError } = {}) {
             }
             if (res.statusCode !== 200) {
               res.resume();
-              return reject(Error('Сервер вернул код ' + res.statusCode + ' при скачивании библиотеки.'));
+              return reject(Error('Сервер вернул код ' + res.statusCode + ' при скачивании.'));
             }
 
             const cl = Number(res.headers['content-length']);
@@ -226,13 +226,13 @@ function startDownload(assetRoot, { onProgress, onComplete, onError } = {}) {
 
       if (aborted) throw Error('Загрузка отменена.');
 
-      update({ status: 'extracting', percent: 99, message: 'Распаковка файлов в библиотеку…' });
+      update({ status: 'extracting', percent: 99, message: 'Распаковка файлов…' });
       extractZipFile(tmpZip, assetRoot, (cur, total) => {
         update({ status: 'extracting', percent: 99, message: `Распаковка: ${cur} из ${total} файлов…` });
       });
 
       await fsp.unlink(tmpZip).catch(() => {});
-      update({ status: 'ready', percent: 100, message: 'Библиотека успешно установлена!' });
+      update({ status: 'ready', percent: 100, message: 'Готово' });
       if (typeof onComplete === 'function') await onComplete();
     } catch (err) {
       await fsp.unlink(tmpZip).catch(() => {});

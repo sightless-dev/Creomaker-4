@@ -155,6 +155,25 @@ const GRID = [36, 64];
     assert.ok(first.reduce((sum, v, i) => sum + Math.abs(v - second[i]), 0) / first.length < 1, 'a repeated job gives the same picture');
     await page.click('.rail-btn[data-app-view=edit]');
 
+    /* ---------- The trash: a wrong click loses nothing, copies are deleted only there ---------- */
+    const uploads = async () => (await fs.readdir(path.join(data, 'uploads'))).length, files = () => count('#cm-files .cm-file'), bin = page.locator('#cm-source-actions [data-open-trash]');
+    const remove = async name => { const row = page.locator('#cm-files .cm-file', { hasText: name }); await row.hover(); await row.locator('[data-remove-file]').click(); };
+    await remove('clip.mp4');
+    assert.deepEqual([await files(), await bin.innerText()], [0, '1']);
+    await page.locator('.cm-toast-action', { hasText: 'Вернуть' }).click();
+    await until(async () => await files() === 1 && await count('.tl-clip.is-main') === 2, 'the clip returns with its montage');
+    assert.equal(await bin.isVisible(), false);
+    await page.setInputFiles('#cm-pick-inputs', { name: 'second.mp4', mimeType: 'video/mp4', buffer: await fs.readFile(clip) });
+    await until(async () => await files() === 2, 'the second clip is added');
+    await remove('second.mp4'); await bin.click();
+    assert.equal(await uploads(), 2, 'a removed file waits in the trash');
+    await shot('trash');
+    await page.click('[data-trash-delete]'); await page.click('#cm-confirm-ok');
+    await until(async () => await uploads() === 1 && !await page.isVisible('#cm-trash-dialog'), 'the copy is deleted and the empty trash closes');
+    await page.keyboard.press('Control+z');
+    assert.equal(await files(), 1, 'undo does not bring back what was deleted for good');
+    await until(async () => await count('.tl-clip.is-main') === 2, 'the first clip is open again');
+
     /* ---------- «Варианты»: tags and the report about the changes ---------- */
     await page.click('button[data-cm-mode=unique]');
     await page.click('#cm-advanced-open'); await page.click('[data-adv-tab=cm-meta-page]'); await page.click('#cm-meta-generate');
@@ -199,7 +218,7 @@ const GRID = [36, 64];
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
     assert.deepEqual(external, [], 'nothing leaves the computer');
     assert.deepEqual(errors, []);
-    console.log('PASS first start, safety, montage with undo, viewer = finished file, repeated job, variants with tags and report, library, layout, presets, restart');
+    console.log('PASS first start, safety, montage with undo, viewer = finished file, repeated job, trash, variants with tags and report, library, layout, presets, restart');
   } catch (error) { if (shots) await page?.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {}); error.message += log ? '\n--- server ---\n' + log.slice(-1500) : ''; throw error; } finally {
     await browser.close();
     child.kill();

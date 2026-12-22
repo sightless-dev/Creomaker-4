@@ -87,6 +87,10 @@ class Engine {
   /** Every process started here is known, so closing the app leaves no FFmpeg behind. */
   own(child){this.children.add(child);const gone=()=>this.children.delete(child);child.once('close',gone);child.once('error',gone);return child;}
   stop(){for(const child of this.children)child.kill();}
+  /** Ends everything that reads this file: Windows does not delete a file that FFmpeg has open. */
+  async release(file){
+    await Promise.all([...this.children].filter(child=>child.spawnargs.includes(file)).map(child=>new Promise(done=>{child.once('close',done);child.kill();})));
+  }
   run(tool,args,{signal,progress,duration=1,threads=0,background=false}={}) {return new Promise((resolve,reject)=>{
     if(signal?.aborted)return reject(Error('Обработка остановлена.'));
     const ff=tool==='ffmpeg';if(ff){args=args.flatMap((v,i)=>v==='-i'&&args[i-1]!=='lavfi'?['-protocol_whitelist','file,pipe','-i']:[v]);}else args=['-protocol_whitelist','file,pipe',...args];

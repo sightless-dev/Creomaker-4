@@ -50,7 +50,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   if(typeof raw!=='string'||!raw||raw.length>4096||raw.includes('\0')||!path.isAbsolute(raw))throw Error('Нужен полный путь к файлу на этом компьютере.');
   const file=path.resolve(raw);if(!allowedExts(kind).includes(path.extname(file).toLowerCase()))throw Error('Этот тип файла не подходит для выбранной группы.');
   const stat=await fsp.stat(file).catch(()=>null);if(!stat?.isFile())throw Error('Файл не найден: '+file);
-  return {path:file,size:stat.size};
+  return {path:file,size:stat.size,changed:stat.mtimeMs};
  }
  async function probeFor(file,kind){const probe=await engine.probe(file);if(['inputs','tails','intros'].includes(kind)&&!probe.width||['music','tailMusic'].includes(kind)&&!probe.audio)throw Error('В файле нет нужного видео или аудио потока.');return probe;}
  function ensureFile(m){if(isMissing(m))throw Error('Файл «'+m.name+'» не найден: '+m.path+'. Его переместили, переименовали или удалили. Укажите файл заново.');return m;}
@@ -76,9 +76,34 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   return writeChain;
  };
  const saveConfig=()=>atomic(configFile,{outputDir:path.resolve(results)===path.resolve(defaultResults)?null:results,outputMode});
- const publicMedia=m=>({id:m.id,name:m.name,kind:m.kind,size:m.size,builtin:!!m.builtin,source:m.source,probe:m.probe,...(m.linked?{linked:true,location:m.path,missing:isMissing(m)}:{})});
+ const publicMedia=m=>({id:m.id,name:m.name,kind:m.kind,size:m.size,builtin:!!m.builtin,source:m.source,probe:m.probe,...(m.linked?{linked:true,location:m.path,missing:isMissing(m)}:{}),...(m.forgotten?{forgotten:true}:{})});
  const publicJob=j=>({id:j.id,status:j.status,progress:j.progress,label:j.label,logs:j.logs,outputs:j.outputs,createdAt:j.createdAt,mode:j.mode,error:j.error,outputDir:j.outputDir||path.join(results,j.id),total:j.total,active:j.status==='running'?j.active:undefined,sources:j.sources,summary:j.summary,queuePosition:j.status==='queued'?queue.findIndex(q=>q.job.id===j.id)+1:undefined});
- const saveMedia=()=>atomic(path.join(dir,'library.json'),[...media.values()].filter(m=>!m.builtin).map(m=>({...m,path:m.linked?m.path:path.basename(m.path)})));
+ /* Files added together share one write: the one that waits for the write before it. */
+ let waitingSave=null;
+ const saveMedia=()=>waitingSave??=writeChain.catch(()=>{}).then(()=>{waitingSave=null;return atomic(path.join(dir,'library.json'),[...media.values()].filter(m=>!m.builtin).map(m=>({...m,path:m.linked?m.path:path.basename(m.path)})));});
+ /* Deleting. A linked file stays on the disk and is only forgotten; while a job in the list still names it, the job can
+    be repeated, so the entry is kept out of sight. A copy is deleted from the disk. Windows refuses that while a program
+    has the file open: our own reading (waves, copies for viewing) is ended first, and a copy that something else holds
+    is tried again with the next deletion and at every start. */
+ async function sweep(){
+  const named=new Set([...jobs.values()].flatMap(j=>(j.sources||[]).map(s=>s.id)));let freed=0,copies=[];
+  for(const m of [...media.values()])if(m.forgotten){if(!m.linked&&path.dirname(m.path)===uploads)copies.push(m);else if(!named.has(m.id))media.delete(m.id);}
+  await Promise.all(copies.map(m=>engine.release?.(m.path)));
+  for(const wait of [0,200,800]){
+   if(wait&&copies.length)await new Promise(resolve=>setTimeout(resolve,wait));
+   const held=[];
+   for(const m of copies){
+    const error=await fsp.unlink(m.path).then(()=>null,e=>e);
+    if(error&&error.code!=='ENOENT'){held.push(m);continue;}
+    media.delete(m.id);if(!error)freed+=m.size||0;
+   }
+   copies=held;
+  }
+  return {freed,held:copies.length};
+ }
+ /** Files that the running export and the ones in the queue read. */
+ const inWork=()=>new Set([active?.request,...queue.map(q=>q.request)].filter(Boolean).flatMap(r=>
+  [...r.inputs,...r.tails||[],...r.intros||[],...[...r.music||[],...r.tailMusic||[]].map(t=>t.id)]));
  const stateDir=j=>j.stateDir||path.join(history,j.id);
  const reservationKey=id=>id.normalize('NFC').toLowerCase();
  async function isHistoryDir(target){
@@ -122,7 +147,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   await Promise.all([uploads,results,defaultResults,previews,history].map(d=>fsp.mkdir(d,{recursive:true})));
   await ensureUserLibrary(userLibrary).catch(()=>{});
   if(await isHistoryDir(results))results=defaultResults;
-  try{const saved=JSON.parse(await fsp.readFile(path.join(dir,'library.json'),'utf8'));for(const m of saved){if(!validId(m.id)||typeof m.path!=='string'||!mediaKinds.includes(m.kind))continue;if(m.linked){if(path.isAbsolute(m.path))media.set(m.id,{...m,linked:true});continue;}if(path.basename(m.path)===m.path){const full=path.join(uploads,m.path);if(fs.existsSync(full))media.set(m.id,{...m,path:full});}}}catch(e){if(e.code!=='ENOENT')throw Error('Не удалось прочитать библиотеку CreoMaker. Исходный файл сохранён.');}
+  try{const saved=JSON.parse(await fsp.readFile(path.join(dir,'library.json'),'utf8'));for(const m of saved){if(!validId(m.id)||typeof m.path!=='string'||!mediaKinds.includes(m.kind))continue;if(m.linked){if(path.isAbsolute(m.path))media.set(m.id,{...m,linked:true});continue;}if(path.basename(m.path)===m.path){const full=path.join(uploads,m.path);if(fs.existsSync(full))media.set(m.id,{...m,path:full});}}}catch(e){if(e.code!=='ENOENT')throw Error('Не удалось прочитать список файлов CreoMaker (library.json). Сам файл сохранён.');}
   await refreshLibrary();
   const scanDir=async (d,legacy=false)=>{
    try{
@@ -149,6 +174,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   if(path.resolve(results)!==path.resolve(defaultResults))await scanDir(defaultResults,true);
   for(const store of [overlays,waves])store.prune().catch(()=>{});
   removeLeftovers().catch(()=>{});
+  if([...media.values()].some(m=>m.forgotten))sweep().then(saveMedia).catch(()=>{});
  })();
  /** Unfinished parts of exports that were cut off (a power loss, a killed process) stay next to the results. Folders
      touched within the last hour may belong to an export that is still running in another copy of the program. */
@@ -169,7 +195,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
  }
  async function bytes(req,limit){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>limit)throw Error('Запрос слишком большой.');chunks.push(chunk);}return Buffer.concat(chunks);}
  async function body(req){const data=(await bytes(req,4e6)).toString('utf8');try{return JSON.parse(data||'{}')}catch{throw Error('Некорректный JSON.')}}
- function resolveMedia(id){if(!validId(id)||!media.has(id))throw Error('Файл не найден в библиотеке.');return media.get(id);}
+ function resolveMedia(id){const m=validId(id)&&media.get(id);if(!m||m.forgotten&&!m.linked)throw Error('Этого файла больше нет в CreoMaker. Добавьте его заново.');return m;}
  function authorize(req,url){const token=req.headers['x-creo-token']||url.searchParams.get('token');if(!tokens.has(token))return false;return true;}
  async function serve(req,res,file,download){const stat=await fsp.stat(file),headers={'Content-Type':mime[path.extname(file).toLowerCase()]||'application/octet-stream','Accept-Ranges':'bytes','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
   if(download)headers['Content-Disposition']="attachment; filename*=UTF-8''"+encodeURIComponent(download);
@@ -187,7 +213,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
   return comparison?.done;
  }
  function startJob(job,request,folder){
-   const ctrl=new AbortController();active={id:job.id,ctrl};comparison?.ctrl.abort();job.status='running';job.label='Запуск';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
+   const ctrl=new AbortController();active={id:job.id,ctrl,request};comparison?.ctrl.abort();job.status='running';job.label='Запуск';let last=0,lastLog='';const verifiedStates=new Map();broadcast(job);
    engine.process(request,resolveMedia,folder,{signal:ctrl.signal,reportDir:stateDir(job),resolveOverlay:id=>overlays.resolve(id),onUpdate:u=>{job.progress=Math.max(job.progress,u.progress);if(u.total)job.total=u.total;job.active=u.active;const completedFile=u.outputs.length>job.outputs.length;const checkChanged=u.outputs.some(output=>verifiedStates.get(output.name)!==output.verification?.status);for(const output of u.outputs)verifiedStates.set(output.name,output.verification?.status);job.outputs=u.outputs;if(completedFile||checkChanged)persistJob(structuredClone(job)).catch(e=>{job.error='Не удалось записать историю: '+e.message;ctrl.abort();});job.label=u.label;if(lastLog!==u.label){job.logs.push({time:new Date().toISOString(),text:u.label});job.logs=job.logs.slice(-250);lastLog=u.label;}if(Date.now()-last>300){last=Date.now();broadcast(job);}}})
    .then(outputs=>{job.outputs=outputs;job.status='completed';job.progress=1;const warnings=outputs.filter(output=>['warning','unavailable'].includes(output.verification?.status)).length;job.label=warnings?'Файлы сохранены. Проверка с замечаниями · '+warnings:'Готово. Все файлы сохранены локально.';})
    .catch(e=>{job.status=ctrl.signal.aborted&&!job.error?'cancelled':'failed';job.error=job.error||e.message;job.label=job.status==='cancelled'?(job.outputs.length?'Остановлено. Готовые файлы сохранены.':'Остановлено.'):'Обработка завершилась с ошибкой. Готовые файлы сохранены.';job.logs.push({time:new Date().toISOString(),text:job.label});})
@@ -229,7 +255,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
    }
    if(!authorize(req,url)){json(res,401,{error:'Откройте вкладку CreoMaker заново.'});return true;}
    if(route==='session'&&req.method==='DELETE'){tokens.delete(req.headers['x-creo-token']);json(res,200,{ok:true});return true;}
-   if(route==='catalog'&&req.method==='GET'){await refreshLibrary();let ver='1.1.0';try{ver=JSON.parse(await fsp.readFile(path.join(root,'package.json'),'utf8')).version||ver;}catch{}json(res,200,{media:[...media.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true})).map(publicMedia),jobs:[...jobs.values()].map(publicJob).reverse(),defaults,formats,platform:process.platform,version:ver,outputRoot:results,defaultOutputRoot:defaultResults,isCustomOutput:path.resolve(results)!==path.resolve(defaultResults),linkFiles:desktop,outputMode,libraryDir:userLibrary,available:fs.existsSync(engine.ffmpeg)&&fs.existsSync(engine.ffprobe)});return true;}
+   if(route==='catalog'&&req.method==='GET'){await refreshLibrary();let ver='1.1.0';try{ver=JSON.parse(await fsp.readFile(path.join(root,'package.json'),'utf8')).version||ver;}catch{}json(res,200,{media:[...media.values()].filter(m=>m.linked||!m.forgotten).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true})).map(publicMedia),jobs:[...jobs.values()].map(publicJob).reverse(),defaults,formats,platform:process.platform,version:ver,outputRoot:results,defaultOutputRoot:defaultResults,isCustomOutput:path.resolve(results)!==path.resolve(defaultResults),linkFiles:desktop,outputMode,libraryDir:userLibrary,available:fs.existsSync(engine.ffmpeg)&&fs.existsSync(engine.ffprobe)});return true;}
    if(route==='set-output-dir'&&req.method==='POST'){
     const b=await body(req);let raw=typeof b.path==='string'?b.path.trim():'';
     raw=raw.replace(/^["']+|["']+$/g,'').trim();
@@ -287,7 +313,7 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
    if(route==='assets-download'&&req.method==='POST'){
     AssetsManager.startDownload(assetRoot,{
      onProgress:p=>broadcastAssets(p),
-     onComplete:async()=>{await refreshLibrary();broadcastAssets({status:'ready',percent:100,message:'Библиотека готова'});},
+     onComplete:async()=>{await refreshLibrary();broadcastAssets({status:'ready',percent:100,message:'Готово'});},
      onError:err=>broadcastAssets({status:'error',error:err.message})
     }).catch(()=>{});
     json(res,202,await AssetsManager.getStatus(assetRoot));
@@ -314,25 +340,30 @@ function createCreoAPI(root,{dataDir,engine:providedEngine,assetRoot=path.join(r
     if(!desktop)throw Error('Подключать файлы без копирования можно только в десктопной версии.');
     const b=await body(req),kind=b.kind;if(!mediaKinds.includes(kind))throw Error('Неверная группа медиа.');
     const file=await checkLocalFile(b.path,kind);
-    const existing=[...media.values()].find(m=>m.linked&&m.kind===kind&&samePath(m.path,file.path));
-    if(existing){existing.size=file.size;json(res,200,publicMedia(existing));return true;}
-    const probe=await probeFor(file.path,kind),m={id:crypto.randomUUID(),name:path.basename(file.path),kind,size:file.size,path:file.path,linked:true,probe};
-    media.set(m.id,m);await saveMedia();json(res,201,publicMedia(m));return true;
+    const same=()=>[...media.values()].find(m=>m.linked&&m.kind===kind&&samePath(m.path,file.path));
+    // A known file is read again only if it was replaced on the disk. One that was deleted here comes back under its old id.
+    let m=same();const stale=!m||m.size!==file.size||m.changed!==file.changed,probe=stale?await probeFor(file.path,kind):m.probe;
+    m||=same(); // several files are added at once, so the same one may have arrived meanwhile
+    const added=!m;if(added){m={id:crypto.randomUUID(),name:path.basename(file.path),kind,path:file.path,linked:true};media.set(m.id,m);}
+    if(stale||m.forgotten){Object.assign(m,{probe,size:file.size,changed:file.changed});delete m.forgotten;await saveMedia();}
+    json(res,added?201:200,publicMedia(m));return true;
    }
    if(route==='relink'&&req.method==='POST'){
     if(!desktop)throw Error('Указать файл заново можно только в десктопной версии.');
     const b=await body(req),m=resolveMedia(b.id);if(!m.linked)throw Error('Этот файл хранится внутри CreoMaker, его не нужно указывать заново.');
     const file=await checkLocalFile(b.path,m.kind),probe=await probeFor(file.path,m.kind);
-    Object.assign(m,{path:file.path,name:path.basename(file.path),size:file.size,probe});await saveMedia();json(res,200,publicMedia(m));return true;
+    Object.assign(m,{path:file.path,name:path.basename(file.path),size:file.size,changed:file.changed,probe});await saveMedia();json(res,200,publicMedia(m));return true;
    }
    if(route==='forget-media'&&req.method==='POST'){
-    if(active||starting||queue.length)throw Error('Дождитесь окончания обработки, затем удаляйте файлы.');
-    const b=await body(req);if(!Array.isArray(b.ids)||b.ids.length>1000)throw Error('Неверный список файлов.');
-    let removed=0,freed=0;
-    for(const id of b.ids){if(!validId(id)||!media.has(id))continue;const m=media.get(id);if(m.builtin)continue;
-     if(!m.linked&&path.dirname(m.path)===uploads){await fsp.unlink(m.path).catch(e=>{if(e.code!=='ENOENT')throw e;});freed+=m.size||0;}
-     media.delete(id);removed++;}
-    if(removed)await saveMedia();json(res,200,{ok:true,removed,freed});return true;
+    const b=await body(req);if(!Array.isArray(b.ids)||b.ids.length>20000)throw Error('Неверный список файлов.');
+    const needed=inWork(),gone=[],busy=[];
+    for(const id of new Set(b.ids)){
+     const m=validId(id)&&media.get(id);if(!m||m.builtin||m.forgotten)continue;
+     if(needed.has(id))busy.push(id);else{m.forgotten=true;gone.push(id);}
+    }
+    // Whatever happens to single files, the list on the disk says what is left.
+    const swept=await sweep().finally(saveMedia);
+    json(res,200,{ok:true,removed:gone.length,...swept,busy,kept:gone.filter(id=>media.get(id)?.linked)});return true;
    }
    if(route==='set-output-mode'&&req.method==='POST'){
     const b=await body(req);if(!['beside','folder'].includes(b.mode))throw Error('Неверный режим сохранения.');

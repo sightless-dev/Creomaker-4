@@ -6,10 +6,13 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
 const { Readable, Writable } = require('node:stream');
 const { createFixtures, fixtures, root } = require('./creo-fixtures.cjs');
 const { createCreoAPI } = require('../src/server/creo-api.cjs');
 const { Engine } = require('../src/server/creo-engine.cjs');
+const { Waves } = require('../src/server/creo-studio.cjs');
 const P = require('../src/shared/creo-profiles.js');
 
 /** A solid PNG without any image library. */
@@ -28,7 +31,7 @@ function png(width, height, [r, g, b, a]) {
 
 async function studio(run) {
   await createFixtures();
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'creo-studio-')), api = createCreoAPI(root, { dataDir: dir, assetRoot: path.join(dir, 'assets'), desktop: true, engine: new Engine(root) });
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'creo-studio-')), engine = new Engine(root), api = createCreoAPI(root, { dataDir: dir, assetRoot: path.join(dir, 'assets'), desktop: true, engine });
   let token = '';
   async function request(method, route, data) {
     const req = Readable.from(data == null ? [] : [Buffer.isBuffer(data) ? data : Buffer.from(JSON.stringify(data))]);
@@ -44,7 +47,7 @@ async function studio(run) {
     return { status, json, body };
   }
   token = (await request('GET', 'session')).json.token;
-  try { await run({ request, dir, api }); }
+  try { await run({ request, dir, api, engine }); }
   finally { await api.close?.(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 }
 const add = async (request, kind, name) => (await request('POST', 'link', { kind, path: path.join(fixtures, name) })).json;
@@ -89,6 +92,33 @@ test('sound waves show where the sound is', () => studio(async ({ request }) => 
   assert.equal(wave.rate, 50); assert.ok(Math.abs(wave.peaks.length - 50) <= 1); assert.ok(wave.peaks.every(v => v >= 0 && v <= 100)); assert.ok(Math.max(...wave.peaks) > 5);
   assert.ok((await request('GET', 'waveform?id=' + clip.id)).json.peaks.length >= 95);
   assert.deepEqual((await request('GET', 'waveform?id=' + silent.id)).json.peaks, []);
+}));
+
+/** A program that has the file open until it is stopped. On Windows such a file cannot be deleted. */
+async function reader(ffmpeg, file) {
+  const child = spawn(ffmpeg, ['-v', 'error', '-re', '-stream_loop', '-1', '-i', file, '-progress', 'pipe:1', '-f', 'null', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  await once(child.stdout, 'data');
+  return child;
+}
+
+test('a copy that CreoMaker reads is deleted, one that another program reads waits for the next time', { timeout: 60000 }, () => studio(async ({ request, dir, engine }) => {
+  const uploads = path.join(dir, 'uploads'), source = await fs.readFile(path.join(fixtures, 'source.mp4'));
+  const copy = async name => (await request('POST', 'upload?kind=inputs&name=' + name, source)).json.id, read = id => reader(engine.ffmpeg, path.join(uploads, id + '.mp4'));
+  const remove = async id => (await request('POST', 'forget-media', { ids: [id] })).json, ended = child => child.exitCode !== null || child.signalCode !== null;
+  const [mine, foreign] = [await copy('mine.mp4'), await copy('foreign.mp4')], own = engine.own(await read(mine)), other = await read(foreign);
+  try {
+    assert.deepEqual(await remove(mine), { ok: true, removed: 1, freed: source.length, held: 0, busy: [], kept: [] });
+    assert.deepEqual([ended(own), ended(other)], [true, false], 'only the own reading of this very file ends');
+    assert.equal((await remove(foreign)).held, process.platform === 'win32' ? 1 : 0);
+  } finally { other.kill(); await once(other, 'close'); }
+  await remove(await copy('next.mp4'));
+  assert.deepEqual(await fs.readdir(uploads), []);
+}));
+
+test('half a wave is not remembered', { timeout: 60000 }, () => studio(async ({ dir, engine }) => {
+  const waves = new Waves(engine, path.join(dir, 'half')), file = path.join(fixtures, 'source.mp4'), half = waves.peaks(file, await engine.probe(file), 50);
+  await Promise.all([assert.rejects(half, /остановлено/), engine.release(file)]);
+  assert.ok((await waves.get(file)).peaks.length >= 95, 'the next reading is a whole one');
 }));
 
 test('a light copy for viewing is made once and can be read in parts', { timeout: 60000 }, () => studio(async ({ request }) => {

@@ -45,19 +45,18 @@
     <button type="button" id="cm-add-folder" class="icon-button" aria-label="Добавить папку" title="Добавить папку"><span data-icon="folder"></span></button>
     <button type="button" id="cm-add-inputs" class="icon-button is-accent" aria-label="Добавить файлы" title="Добавить видео и фото"><span data-icon="plus"></span></button>
    </div>
+   <div id="cm-source-actions" class="cm-source-actions" hidden>
+    <input type="checkbox" id="cm-toggle-all-files" class="cm-check" hidden>
+    <button type="button" id="cm-remove-files" class="cm-text-button" title="Убрать отмеченные файлы в корзину" hidden>Убрать все</button>
+    <span class="ph-spacer"></span>
+    <button type="button" class="cm-text-button cm-trash-button" data-open-trash hidden><span data-icon="trash"></span><span></span></button>
+   </div>
    <div class="cm-dropzone">
     <span class="cm-orb" data-icon="upload" aria-hidden="true"></span>
     <strong>Перетащите видео</strong>
     <button type="button" id="cm-drop-pick" class="button small">Выбрать файлы</button>
    </div>
    <div id="cm-files" class="cm-files" role="list" aria-label="Исходники"></div>
-   <div id="cm-source-actions" class="cm-source-actions" hidden>
-    <button type="button" id="cm-toggle-all-files" class="cm-text-button" hidden>Все</button>
-    <button type="button" id="cm-restore-list" class="cm-text-button" disabled><span data-icon="restore"></span>Вернуть убранные</button>
-    <button type="button" id="cm-delete-copies" class="cm-text-button" hidden><span data-icon="trash"></span>Удалить копии</button>
-    <span class="ph-spacer"></span>
-    <button type="button" id="cm-empty-list" class="icon-button" aria-label="Очистить список" title="Убрать все файлы из списка. С диска ничего не удаляется." disabled><span data-icon="archive"></span></button>
-   </div>
   </aside>
 
   <section class="panel cm-editor" id="cm-editor" data-compact-preview="closed" aria-labelledby="cm-editor-title">
@@ -316,12 +315,13 @@
     <button type="button" id="cm-library-folder" class="cm-path-chip" title="Открыть папку медиатеки. Положите туда файлы, и они появятся здесь."><span data-icon="folder"></span><span class="cm-output-path-text" id="cm-library-dir-text">Медиатека</span></button>
    </div>
    <span class="ph-spacer"></span>
+   <button type="button" class="cm-text-button cm-trash-button" data-open-trash hidden><span data-icon="trash"></span><span></span></button>
    <button type="button" id="cm-library-refresh" class="icon-button" aria-label="Обновить файлы" title="Обновить файлы"><span data-icon="refresh"></span></button>
   </header>
   <div id="cm-library" class="cm-library">
    <div id="cm-assets-banner" class="cm-assets-banner panel" hidden>
     <span class="cm-orb" data-icon="gift" aria-hidden="true"></span>
-    <div class="cm-assets-banner-info"><strong>Базовая библиотека</strong><span class="hint">26 хвостов и 13 треков · 1,2 ГБ</span></div>
+    <div class="cm-assets-banner-info"><strong>Базовый набор</strong><span class="hint">26 хвостов и 13 треков · 1,2 ГБ</span></div>
     <button type="button" id="cm-assets-download-btn" class="button primary small"><span data-icon="download"></span><span id="cm-assets-download-label">Скачать</span></button>
     <div id="cm-assets-progress-wrap" class="cm-assets-progress-wrap" hidden>
      <div class="cm-assets-progress-head"><span id="cm-assets-progress-status">Скачивание…</span><span id="cm-assets-progress-percent">0%</span></div>
@@ -441,6 +441,11 @@
    </div>
   </div>
   <div class="button-row cm-adv-actions"><span class="hint">Сохраняется автоматически</span><button type="button" id="cm-advanced-done" class="button primary">Готово</button></div>
+ </dialog>
+ <dialog id="cm-trash-dialog" class="modal cm-trash-modal" aria-labelledby="cm-trash-title">
+  <div class="dialog-heading"><h2 id="cm-trash-title">Корзина</h2><button type="button" id="cm-trash-close" class="icon-button" aria-label="Закрыть"><span data-icon="close"></span></button></div>
+  <div id="cm-trash-list" class="cm-trash-list" role="list"></div>
+  <div class="button-row cm-trash-actions"><span id="cm-trash-note" class="hint" role="status"></span><button type="button" id="cm-trash-restore" class="button quiet">Вернуть все</button><button type="button" id="cm-trash-empty" class="button">Очистить</button></div>
  </dialog>
  <dialog id="cm-confirm-dialog" class="modal cm-confirm-modal" aria-labelledby="cm-confirm-title" aria-describedby="cm-confirm-message"><form method="dialog"><h2 id="cm-confirm-title"></h2><p id="cm-confirm-message"></p><div class="cm-confirm-actions"><button type="submit" value="cancel" id="cm-confirm-cancel" class="button quiet">Отмена</button><button type="submit" value="ok" id="cm-confirm-ok" class="button primary">OK</button></div></form></dialog>
  <dialog id="cm-plan-dialog" class="modal cm-plan-modal" aria-labelledby="cm-plan-title"><div class="dialog-heading"><h2 id="cm-plan-title">План обработки</h2><button type="button" id="cm-plan-close" class="icon-button" aria-label="Закрыть план"><span data-icon="close"></span></button></div><p id="cm-plan-totals" class="cm-plan-totals"></p><ul id="cm-plan-warnings" class="cm-plan-warnings"></ul><div id="cm-plan-list" class="cm-plan-list"></div><div class="button-row cm-plan-actions"><button type="button" id="cm-plan-cancel" class="button quiet">Закрыть</button><button type="button" id="cm-plan-run" class="button primary">Обработать</button></div></dialog>

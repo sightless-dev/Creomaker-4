@@ -100,6 +100,8 @@ class Waves {
       child.stderr.on('data', data => { error = (error + data).slice(-2000); });
       child.on('error', reject);
       child.on('close', code => {
+        // Stopped halfway (the file is being deleted, the program closes): half a wave must not be remembered.
+        if (child.killed) return reject(Error('Чтение звука остановлено.'));
         if (count) peaks.push(Math.round(max / 327.68));
         // A damaged ending still leaves a useful wave.
         if (code && !peaks.length) reject(Error('Не удалось прочитать звук: ' + (error.trim().split('\n').at(-1) || code)));

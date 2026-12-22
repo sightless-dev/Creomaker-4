@@ -27,11 +27,11 @@
  const rank=s=>terminal.has(s)?2:s==='running'?1:0;
  /* Video layers stored as ordered id lists (tails at the end, intros at the start); audio layers carry a volume. */
  const idKinds=new Set(['tails','intros']);
- const blankWorkspace=()=>({settings:{...initial},selected:[],tails:[],intros:[],music:[],tailMusic:[],edits:{},userPresets:[],hiddenInputs:[],hiddenSelected:[]});
- const everything=kind=>media.filter(m=>m.kind===kind).map(m=>idKinds.has(kind)?m.id:{id:m.id,volume:8});
+ const blankWorkspace=()=>({settings:{...initial},selected:[],tails:[],intros:[],music:[],tailMusic:[],edits:{},userPresets:[],trash:[]});
+ const everything=kind=>shown(kind).map(m=>idKinds.has(kind)?m.id:{id:m.id,volume:8});
  /* Tails are on from the start, but a fresh install has none until the library is downloaded or a tail is added.
     Until then the switch rests, so the first video can be exported right away; it returns with the first tail. */
- function settleTails(){const s=workspace.settings,any=media.some(m=>m.kind==='tails');
+ function settleTails(){const s=workspace.settings,any=shown('tails').length>0;
   if(!any&&s.tailmix){s.tailmix=false;workspace.tailsWait=true;}
   else if(any&&workspace.tailsWait){s.tailmix=true;delete workspace.tailsWait;if(!workspace.tails.length)workspace.tails=everything('tails');return true;}
   return false;}
@@ -53,30 +53,31 @@
   t.dispatchEvent(new Event('input',{bubbles:true}));t.dispatchEvent(new Event('change',{bubbles:true}));});
  const showFirstClip=()=>{const list=visibleInputs().filter(m=>!m.missing),first=list.find(m=>workspace.selected.includes(m.id)&&!(videoOnly()&&isImage(m)))||list.find(m=>!(videoOnly()&&isImage(m)));if(first)selectFile(first.id).catch(()=>{});};
  let activeToast = null;
- function showToast(text, error = false) {
+ /** `action` is a button in the message: {label, run}. */
+ function showToast(text, error = false, action = null) {
   const container = $('cm-toasts');
   if (!container || !text || !text.trim()) return;
-  const kind = /^(Копирование|Подключение|Подключаем|Сохраняем|Обновляем|Скачиваем|Проверяем|Останавливаем)/.test(text) ? 'progress' : /^(Отменено|Возвращено|Нечего (отменять|возвращать))/.test(text) ? 'history' : '';
+  const kind = action ? 'action' : /^(Копирование|Подключение|Подключаем|Сохраняем|Обновляем|Скачиваем|Проверяем|Останавливаем)/.test(text) ? 'progress' : /^(Отменено|Возвращено|Нечего (отменять|возвращать))/.test(text) ? 'history' : '';
+  const dress = toast => {
+   toast.classList.toggle('is-error', !!error);toast.classList.toggle('is-info', !error);
+   toast.setAttribute('role', error ? 'alert' : 'status');toast.dataset.kind = kind;
+   toast.querySelector('.cm-toast-icon').innerHTML = icon(error ? 'alert' : 'info');
+   toast.querySelector('.cm-toast-body').textContent = text;
+   const button = toast.querySelector('.cm-toast-action');
+   button.hidden = !action;button.textContent = action?.label || '';button.onclick = () => { toast.dismiss();action.run(); };
+   toast.restartTimer(error || action ? 6500 : 3500);
+  };
   // A progress message is replaced by its result, a row of undo steps shares one message: nothing piles up.
   if (activeToast && activeToast.isConnected && !activeToast.classList.contains('is-leaving')) {
-   const body = activeToast.querySelector('.cm-toast-body'), old = activeToast.dataset.kind;
-   if (old === 'progress' || body.textContent === text || kind && kind === old) {
-    activeToast.classList.toggle('is-error', !!error);activeToast.classList.toggle('is-info', !error);
-    activeToast.setAttribute('role', error ? 'alert' : 'status');activeToast.dataset.kind = kind;
-    activeToast.querySelector('.cm-toast-icon').innerHTML = icon(error ? 'alert' : 'info');
-    body.textContent = text;
-    activeToast.restartTimer(error ? 6500 : 3500);
-    return;
-   }
+   const old = activeToast.dataset.kind;
+   if (old === 'progress' || activeToast.querySelector('.cm-toast-body').textContent === text || kind && kind === old) return dress(activeToast);
   }
   while (container.children.length >= 3) {
    container.firstElementChild?.remove();
   }
   const toast = document.createElement('div');
-  toast.className = 'cm-toast ' + (error ? 'is-error' : 'is-info');
-  toast.dataset.kind = kind;
-  toast.setAttribute('role', error ? 'alert' : 'status');
-  toast.innerHTML = '<span class="cm-toast-icon" aria-hidden="true">' + icon(error ? 'alert' : 'info') + '</span><div class="cm-toast-body">' + esc(text) + '</div><button type="button" class="cm-toast-close" aria-label="Закрыть">' + icon('close') + '</button>';
+  toast.className = 'cm-toast';
+  toast.innerHTML = '<span class="cm-toast-icon" aria-hidden="true"></span><div class="cm-toast-body"></div><button type="button" class="cm-toast-action"></button><button type="button" class="cm-toast-close" aria-label="Закрыть">' + icon('close') + '</button>';
   let timer = null;
   const dismiss = () => {
    if (toast.classList.contains('is-leaving')) return;
@@ -91,30 +92,27 @@
   };
   toast.dismiss = dismiss;
   toast.restartTimer = startTimer;
-  toast.querySelector('.cm-toast-close')?.addEventListener('click', (e) => {
+  toast.querySelector('.cm-toast-close').addEventListener('click', (e) => {
    e.stopPropagation();
    dismiss();
   });
   toast.addEventListener('mouseenter', () => clearTimeout(timer));
   toast.addEventListener('mouseleave', () => startTimer(2500));
-  startTimer(error ? 6500 : 3500);
+  dress(toast);
   container.appendChild(toast);
   activeToast = toast;
- }
- function dismissToasts(re) {
-  for (const t of [...($('cm-toasts')?.children || [])]) if (re.test(t.querySelector('.cm-toast-body')?.textContent || '')) t.dismiss ? t.dismiss() : t.remove();
  }
  function clearToast() {
   activeToast?.dismiss?.();
  }
- const status = (text, error = false) => {
+ const status = (text, error = false, action = null) => {
   const el = $('cm-status');
   if (el) {
    el.textContent = text;
    el.classList.toggle('error', error);
   }
   if (text && text.trim()) {
-   showToast(text, error);
+   showToast(text, error, action);
   } else {
    clearToast();
   }
@@ -129,7 +127,7 @@
  }
  const mediaURL=id=>'/api/creo/media?id='+encodeURIComponent(id)+'&token='+token;
  const outputURL=(j,name,download=false)=>'/api/creo/output?job='+encodeURIComponent(j)+'&name='+encodeURIComponent(name)+'&token='+token+(download?'&download=1':'');
- const bytes=v=>(v>1024**3?(v/1024**3).toFixed(2)+' ГБ':(v/1024**2).toFixed(1)+' МБ').replace('.',',');
+ const bytes=v=>(v>1024**3?(v/1024**3).toFixed(2)+' ГБ':v>1e5?(v/1024**2).toFixed(1)+' МБ':Math.ceil(v/1024)+' КБ').replace('.',',');
  const time=v=>Number.isFinite(Number(v))?Number(v).toFixed(2).replace('.',',')+' с':'—';
  const plural=(n,one,few,many)=>{const a=Math.abs(n)%100,b=a%10;return n+' '+(a>10&&a<20?many:b===1?one:b>=2&&b<=4?few:many);};
  const askConfirm=(title,message,accept='OK',danger=/^(Удалить|Очистить)/.test(accept||''))=>new Promise(resolve=>{const d=$('cm-confirm-dialog');if(!d?.showModal){resolve(window.confirm(title+'\n'+message));return;}
@@ -140,17 +138,17 @@
  function save(){settingsDirty=true;clearTimeout(saveTimer);setSaved('Сохраняем…');saveTimer=setTimeout(()=>persist().catch(e=>status('Настройки не сохранены: '+e.message,true)),450);}
  function setSaved(text,error=false){$('cm-saved').textContent=text;$('cm-saved').classList.toggle('error',error);}
  async function persist(){clearTimeout(saveTimer);try{await workspaceStore.setting('creoWorkspace',structuredClone(workspace));}catch(e){setSaved('Не сохранено',true);throw e;}settingsDirty=false;setSaved('Сохранено');}
- const snapshot=()=>({settings:workspace.settings,selected:workspace.selected,tails:workspace.tails,intros:workspace.intros,music:workspace.music,tailMusic:workspace.tailMusic,edits:workspace.edits,hiddenInputs:workspace.hiddenInputs||[],hiddenSelected:workspace.hiddenSelected||[]});
+ const snapshot=()=>({settings:workspace.settings,selected:workspace.selected,tails:workspace.tails,intros:workspace.intros,music:workspace.music,tailMusic:workspace.tailMusic,edits:workspace.edits,trash:workspace.trash});
  /** Records the state BEFORE a change. Repeated keyboard nudges with the same key within 1.5 s form one undo step. */
  function checkpoint(label,key=''){if($('cm-run-feedback')?.textContent)runFeedback();const now=Date.now();if(key&&lastCheckpoint.key===key&&now-lastCheckpoint.time<1500){lastCheckpoint.time=now;return;}lastCheckpoint={key,time:now};history.push(label,snapshot());updateUndo();}
  function updateUndo(){const describe=(id,verb,label,key,size)=>{const b=$(id),hint=(isMac()?'⌘':'Ctrl+')+key;b.disabled=!size||!!editor.gesture;b.setAttribute('aria-label',label?verb+': '+label:verb);b.title=(label?verb+': '+label:verb)+' · '+hint;};
   describe('cm-undo','Отменить',history.peek(),'Z',history.size);describe('cm-redo','Вернуть',history.peekRedo(),isMac()?'⇧Z':'Shift+Z',history.redoSize);}
- function travel(step,verb,empty){if(!step){status(empty);return;}Object.assign(workspace,step.state);lastCheckpoint={key:'',time:0};settingsHTML();renderFiles();renderLibrary();updateMode();save();updateUndo();status(verb+': '+step.label+'.');}
+ function travel(step,verb,empty){if(!step){status(empty);return;}const before=visibleInputs();Object.assign(workspace,step.state);tidy();settleTails();lastCheckpoint={key:'',time:0};settingsHTML();renderFiles();renderLibrary();updateMode();keepOpen(before);save();updateUndo();status(verb+': '+step.label+'.');}
  const undo=()=>editor.gesture||travel(history.pop(snapshot()),'Отменено','Нечего отменять.');
  const redo=()=>editor.gesture||travel(history.redo(snapshot()),'Возвращено','Нечего возвращать.');
 
  /* ---------- Derived state ---------- */
- const visibleInputs=()=>media.filter(m=>m.kind==='inputs'&&!(workspace.hiddenInputs||[]).includes(m.id));
+ const visibleInputs=()=>shown('inputs');
  const selectedMedia=()=>workspace.selected.map(id=>refs.get(id)).filter(Boolean);
  const isImage=m=>P.isImage(m);
  const durationOf=m=>m?.probe?.duration;
@@ -320,7 +318,7 @@
   try{await persist();status(mode==='rename'?'Пресет переименован.':'Пресет «'+list.find(p=>p.id===workspace.activePreset).name+'» сохранён.');}catch(e){status('Пресет создан, но не сохранён на устройстве: '+e.message,true);}
  }
  function applyUserPreset(){const p=workspace.userPresets.find(x=>x.id===workspace.activePreset);if(!p)throw Error('Выберите пресет.');checkpoint('пресет «'+p.name+'»');
-  const kinds={tails:'tails',intros:'intros',music:'music',tailMusic:'tailMusic'};const r=P.applyPreset(workspace.settings,p,id=>refs.has(id));
+  const kinds={tails:'tails',intros:'intros',music:'music',tailMusic:'tailMusic'};const r=P.applyPreset(workspace.settings,p,id=>inUse(id));
   workspace.settings=migrateQuality({...initial,...r.settings,previewFormat:workspace.settings.previewFormat});if(r.library)for(const k of Object.keys(kinds))if(k!=='intros'||p.library?.intros)workspace[k]=r.library[k].filter(v=>refs.get(typeof v==='string'?v:v.id)?.kind===k);
   settingsHTML();renderLibrary();updateMode();save();status('Применён пресет «'+p.name+'»'+(r.missing?' · '+plural(r.missing,'слой отсутствует','слоя отсутствуют','слоёв отсутствуют')+' на этом компьютере':'')+'. Ctrl+Z — отменить.');}
 
@@ -329,15 +327,12 @@
   const focused=$('cm-files').contains(document.activeElement)?document.activeElement:null,focusRow=focused?.closest('[data-media-id]')?.dataset.mediaId,focusPart=focused?.matches('input')?'input':focused?.matches('[data-remove-file]')?'[data-remove-file]':'[data-select-file]';
   $('cm-files').innerHTML=all.map(m=>{const image=isImage(m),skip=clean&&image,checked=workspace.selected.includes(m.id),active=current?.id===m.id;
    const cut=m.name.length>14?m.name.length-7:m.name.length,info=mediaInfo(m),thumb=thumbs.get(m.id);if(!thumb)requestThumb(m);
-   return `<div class="cm-file${active?' active':''}${skip&&checked?' is-skipped':''}${m.missing?' is-missing':''}" role="listitem" data-media-id="${m.id}"><input type="checkbox" aria-label="В пакет: ${esc(m.name)}" ${checked?'checked':''}><button type="button" class="cm-file-select" data-select-file aria-current="${active}" title="${esc(m.name+(m.linked&&m.location?'\n'+m.location:''))}"><span class="cm-thumb${image?' is-photo':''}" data-thumb="${m.id}">${thumb?.url?`<img src="${thumb.url}" alt="">`:icon(image?'scene':'film')}</span>${hasEdit(m.id)&&!image?`<span class="cm-file-flag" title="Ролик смонтирован">${icon('scissors')}<span class="sr-only">Есть монтаж. </span></span>`:''}<span class="cm-file-text"><strong class="cm-file-name"><span class="cm-name-head">${esc(m.name.slice(0,cut))}</span><span class="cm-name-tail">${esc(m.name.slice(cut))}</span></strong><small class="cm-file-meta" data-meta="${m.id}"${skip?' title="Фото обрабатываются только в «Вариантах», в «'+esc(modeNames[workspace.settings.mode])+'» они пропускаются"':''}>${skip?'<span class="cm-skip-tag">пропуск</span> ':''}${esc(info)}</small></span></button>${m.missing?`<button type="button" class="cm-badge cm-badge-missing" data-relink-file title="${esc(missingNote(m))}">нет файла</button>`:''}<button type="button" class="icon-button cm-file-remove" data-remove-file title="Удалить файл" aria-label="Удалить ${esc(m.name)}">${icon('close')}</button></div>`;}).join('');
-  const hidden=media.filter(m=>m.kind==='inputs'&&(workspace.hiddenInputs||[]).includes(m.id)).length;
-  const toggleBtn=$('cm-toggle-all-files');
-  if(toggleBtn){toggleBtn.hidden=!all.length;const allChecked=all.length>0&&all.every(m=>workspace.selected.includes(m.id));toggleBtn.textContent=allChecked?'Снять все':'Выбрать все';}
+   return `<div class="cm-file${active?' active':''}${skip&&checked?' is-skipped':''}${m.missing?' is-missing':''}" role="listitem" data-media-id="${m.id}"><input type="checkbox" aria-label="В пакет: ${esc(m.name)}" ${checked?'checked':''}><button type="button" class="cm-file-select" data-select-file aria-current="${active}" title="${esc(m.name+(m.linked&&m.location?'\n'+m.location:''))}"><span class="cm-thumb${image?' is-photo':''}" data-thumb="${m.id}">${thumb?.url?`<img src="${thumb.url}" alt="">`:icon(image?'scene':'film')}</span>${hasEdit(m.id)&&!image?`<span class="cm-file-flag" title="Ролик смонтирован">${icon('scissors')}<span class="sr-only">Есть монтаж. </span></span>`:''}<span class="cm-file-text"><strong class="cm-file-name"><span class="cm-name-head">${esc(m.name.slice(0,cut))}</span><span class="cm-name-tail">${esc(m.name.slice(cut))}</span></strong><small class="cm-file-meta" data-meta="${m.id}"${skip?' title="Фото обрабатываются только в «Вариантах», в «'+esc(modeNames[workspace.settings.mode])+'» они пропускаются"':''}>${skip?'<span class="cm-skip-tag">пропуск</span> ':''}${esc(info)}</small></span></button>${m.missing?`<button type="button" class="cm-badge cm-badge-missing" data-relink-file title="${esc(missingNote(m))}">нет файла</button>`:''}<button type="button" class="icon-button cm-file-remove" data-remove-file title="В корзину" aria-label="Убрать в корзину: ${esc(m.name)}">${icon('close')}</button></div>`;}).join('');
+  const marked=all.filter(m=>workspace.selected.includes(m.id)).length,toggle=$('cm-toggle-all-files'),remove=$('cm-remove-files');
+  toggle.hidden=remove.hidden=!all.length;toggle.checked=marked===all.length;toggle.indeterminate=!!marked&&marked<all.length;toggle.title=toggle.ariaLabel=toggle.checked?'Снять отметки':'Отметить все';
+  remove.disabled=!marked;remove.textContent='Убрать'+(marked===all.length?' все':marked?' '+marked:'');
   if(focusRow)$('cm-files').querySelector(`[data-media-id="${focusRow}"] ${focusPart}`)?.focus({preventScroll:true});
-  $('cm-source-actions').hidden=!all.length&&!hidden;
-  $('cm-empty-list').disabled=!all.length;$('cm-restore-list').disabled=!hidden;
-  const copies=hiddenCopies(),dropCopies=$('cm-delete-copies');if(dropCopies){dropCopies.hidden=!copies.length;dropCopies.lastChild.textContent='Удалить копии ('+copies.length+')';dropCopies.title='Удалить копии убранных файлов из папки CreoMaker ('+bytes(copies.reduce((a,m)=>a+(m.size||0),0))+'). Исходные файлы не трогаются.';}
-  $('cm-restore-list').hidden=!hidden;$('cm-restore-list').lastChild.textContent='Вернуть'+(hidden?' ('+hidden+')':'');$('cm-restore-list').title=hidden?'Вернуть в список '+plural(hidden,'убранный файл','убранных файла','убранных файлов'):'Убранных файлов нет';
+  watchRows($('cm-files'));renderTrash();$('cm-source-actions').hidden=!all.length&&!workspace.trash.length;
   $('cm-drop').classList.toggle('is-empty',!all.length);
   updateEstimate();}
  /* Media list rows: a small frame, duration and size. Frames are grabbed in the page from the file itself, one at a
@@ -348,6 +343,11 @@
   if(m.missing)return 'Файл не найден';if(isImage(m))return 'Фото'+(w?' · '+w+'×'+h:'');return [d?clock(d):'',w?w+'×'+h:''].filter(Boolean).join(' · ')||'Видео';}
  function requestThumb(m){if(thumbs.has(m.id)||m.missing||!token)return;thumbs.set(m.id,{pending:true});
   const later=x=>x.audio||idKinds.has(x.kind),at=later(m)?-1:thumbQueue.findIndex(later);thumbQueue.splice(at<0?thumbQueue.length:at,0,m);pumpThumbs();}
+ /* A long list is made in its order, but the rows on the screen come first. The trash asks for a frame only when its row is seen. */
+ const rowsSeen=new IntersectionObserver(rows=>{for(const {isIntersecting,target} of rows.reverse())if(isIntersecting){rowsSeen.unobserve(target);const m=refs.get(target.dataset.thumb);if(!m)continue;
+  requestThumb(m.kind==='inputs'?m:{id:m.id,kind:m.kind,url:mediaURL(m.id),audio:!idKinds.has(m.kind),image:false});
+  const at=thumbQueue.findIndex(x=>x.id===m.id);if(at>0)thumbQueue.unshift(...thumbQueue.splice(at,1));}});
+ const watchRows=list=>{for(const box of list.querySelectorAll('.cm-thumb:not(:has(img))'))rowsSeen.observe(box);};
  async function pumpThumbs(){if(thumbBusy)return;thumbBusy=true;try{while(thumbQueue.length){const m=thumbQueue.shift();let r;try{r=await makeThumb(m).catch(e=>{if(m.audio||String(m.id).startsWith('out:'))throw e;return serverThumb(m);});}catch{r={failed:true};}if(!m.url&&!refs.has(m.id))continue;thumbs.set(m.id,r);paintThumb(m);}}finally{thumbBusy=false;}}
  /** Codecs that only FFmpeg reads (ProRes, some HEVC): the server takes the frame. */
  async function serverThumb(m){const p=refs.get(m.id)?.probe,{id}=await api('preview',{method:'POST',data:{id:m.id,settings:{},source:true,time:Math.min(2,(p?.duration||1)*.1)}});
@@ -376,30 +376,112 @@
  function relink(id){if(!refs.get(id)?.linked)return;relinkId=id;const input=$('cm-pick-relink');input.accept=pickerTypes(refs.get(id).kind);input.click();}
  async function relinkPicked(file){const id=relinkId;relinkId=null;if(!id||!file)return;const local=localPath(file);if(!local)throw Error('Не удалось получить путь к файлу.');
   const m=await api('relink',{method:'POST',data:{id,path:local}});replaceMedia(m);renderFiles();renderLibrary();status('Файл найден: '+m.location);if(current?.id===id)await selectFile(id);}
- const hiddenCopies=()=>media.filter(m=>m.kind==='inputs'&&!m.builtin&&!m.linked&&(workspace.hiddenInputs||[]).includes(m.id));
- async function deleteHiddenCopies(){const list=hiddenCopies();if(!list.length)return;if(busy||importTask)throw Error('Дождитесь окончания обработки.');
-  const size=list.reduce((a,m)=>a+(m.size||0),0);
-  if(!await askConfirm('Удалить копии убранных файлов?',plural(list.length,'копия','копии','копий')+' · '+bytes(size)+'. Это копии внутри CreoMaker, ваши исходные файлы не трогаются. Вернуть их из библиотеки будет нельзя.','Удалить',true))return;
-  const r=await api('forget-media',{method:'POST',data:{ids:list.map(m=>m.id)}});const gone=new Set(list.map(m=>m.id));
-  media=media.filter(m=>!gone.has(m.id));for(const id of gone)refs.delete(id);workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(id=>!gone.has(id));await persist();renderFiles();
-  status('Удалено '+plural(r.removed,'копия','копии','копий')+', освобождено '+bytes(r.freed)+'.');}
+ /* ---------- Trash ---------- */
+ /* A removed file waits in the trash until it is returned or deleted there. `was` is the place it returns to: true for a
+    source that was in the batch, the list entry with its volume for a layer. Originals on the disk are never touched;
+    only the copies that CreoMaker made itself (in the browser and in older versions) take up space. */
+ const layerKinds=['tails','intros','music','tailMusic'],idOf=v=>typeof v==='string'?v:v.id;
+ const known=id=>refs.has(id)&&!refs.get(id).forgotten,inUse=id=>known(id)&&!inTrash(id);
+ let trashSeen=null,trashIds=new Set();
+ function inTrash(id){if(trashSeen!==workspace.trash)trashIds=new Set((trashSeen=workspace.trash).map(t=>t.id));return trashIds.has(id);}
+ function shown(kind){return media.filter(m=>m.kind===kind&&!inTrash(m.id));}
+ /** Newest first. */
+ const trashed=()=>workspace.trash.filter(t=>known(t.id)).map(t=>refs.get(t.id)).reverse();
+ const copiesSize=list=>list.reduce((sum,m)=>sum+(m.linked?0:m.size||0),0);
+ /** Leaves only what CreoMaker still has: a saved state may name files that were deleted since. */
+ function tidy(){workspace.trash=workspace.trash.filter(t=>known(t.id));workspace.selected=workspace.selected.filter(inUse);
+  for(const kind of layerKinds)workspace[kind]=(workspace[kind]||[]).filter(v=>inUse(idOf(v)));}
+ /** The viewer moves on from a clip that left the list: to the next one, or to the one above it. */
+ function keepOpen(before=[]){
+  if(current&&inUse(current.id)){updateStage();return;}
+  const at=before.findIndex(m=>m.id===current?.id),near=[...before.slice(at+1),...before.slice(0,Math.max(0,at)).reverse(),...visibleInputs()].filter(m=>inUse(m.id)&&!m.missing);
+  const next=near.find(m=>!(videoOnly()&&isImage(m)))||near[0];
+  if(next)selectFile(next.id).catch(e=>status(userMessage(e),true));else{current=null;opened++;updateStage();}
+ }
+ function listsChanged(before){const {tailmix}=workspace.settings;settleTails();if(tailmix!==workspace.settings.tailmix)settingsHTML();save();renderFiles();renderLibrary();keepOpen(before);}
+ function toTrash(ids){ids=ids.filter(inUse);if(!ids.length)return;
+  const gone=new Set(ids),at=Date.now(),before=visibleInputs();checkpoint(ids.length===1?'удаление файла':'удаление файлов');stopInlineAudio();
+  workspace.trash=[...workspace.trash,...ids.map(id=>{const {kind}=refs.get(id);return {id,at,was:kind==='inputs'?workspace.selected.includes(id):workspace[kind].find(v=>idOf(v)===id)||false};})];
+  workspace.selected=workspace.selected.filter(id=>!gone.has(id));for(const kind of layerKinds)workspace[kind]=workspace[kind].filter(v=>!gone.has(idOf(v)));
+  listsChanged(before);
+  // Files removed one after another share a message, and its button returns all of them.
+  const row=[...(activeToast?.removed||[]),...ids];
+  status(row.length===1?'Файл в корзине':'Убрано в корзину: '+plural(row.length,'файл','файла','файлов'),false,{label:'Вернуть',run:()=>fromTrash(row)});if(activeToast)activeToast.removed=row;
+ }
+ function fromTrash(ids){
+  const back=new Set(ids),entries=workspace.trash.filter(t=>back.has(t.id)&&known(t.id)),before=visibleInputs();if(!entries.length)return;checkpoint(entries.length===1?'возврат файла':'возврат файлов');
+  workspace.trash=workspace.trash.filter(t=>!back.has(t.id));
+  for(const {id,was} of entries)if(was)(refs.get(id).kind==='inputs'?workspace.selected:workspace[refs.get(id).kind]).push(refs.get(id).kind==='inputs'?id:was);
+  listsChanged(before);
+ }
+ /** Deletes for good. What an export still needs stays in the trash; the server keeps linked files of finished jobs for «Повторить». */
+ async function forget(ids){
+  const done=await api('forget-media',{method:'POST',data:{ids}}),busyIds=new Set(done.busy),kept=new Set(done.kept),gone=new Set(ids.filter(id=>!busyIds.has(id)));
+  media=media.filter(m=>!gone.has(m.id));
+  for(const id of gone){if(kept.has(id))refs.get(id).forgotten=true;else{refs.delete(id);delete workspace.edits[id];}}
+  tidy();await persist();renderFiles();return done;
+ }
+ /** Files of an older job: they come back from the trash, and linked ones that were deleted there are linked again. */
+ async function recall(ids){
+  for(const id of ids){const m=refs.get(id);if(m?.forgotten)await api('link',{method:'POST',data:{kind:m.kind,path:m.location}}).then(replaceMedia,()=>refs.delete(id));}
+  const back=new Set(ids);if(ids.some(inTrash))workspace.trash=workspace.trash.filter(t=>!back.has(t.id));
+ }
+ const layerNames={tails:'Хвост',intros:'Вставка',music:'Музыка',tailMusic:'Музыка хвостов'};
+ /** The buttons with the number of files, the message about files just removed, and the open dialog. */
+ function renderTrash(note=''){const list=trashed(),size=copiesSize(list),dialog=$('cm-trash-dialog');
+  for(const t of [...$('cm-toasts').children])if(t.removed&&!t.removed.some(inTrash))t.dismiss();
+  for(const b of document.querySelectorAll('[data-open-trash]')){b.hidden=!list.length;b.lastElementChild.textContent=list.length;b.title='Корзина: '+plural(list.length,'файл','файла','файлов')+(size?', '+bytes(size):'');b.setAttribute('aria-label',b.title);}
+  if(!dialog.open)return;if(!list.length){dialog.close();return;}
+  const focus=document.activeElement?.closest('[data-trash-id]'),row=focus?[...$('cm-trash-list').children].indexOf(focus):-1,part=document.activeElement?.matches('[data-trash-delete]')?'[data-trash-delete]':'[data-trash-restore]';
+  $('cm-trash-list').innerHTML=list.map(m=>{const cut=m.name.length>14?m.name.length-7:m.name.length,info=m.kind==='inputs'?mediaInfo(m):[layerNames[m.kind],trackInfo(m)].filter(Boolean).join(' · '),thumb=thumbs.get(m.id)?.url,audio=m.kind==='music'||m.kind==='tailMusic';
+   return `<div class="cm-trash-item" role="listitem" data-trash-id="${m.id}"><span class="cm-thumb" data-thumb="${m.id}">${thumb?`<img src="${thumb}" alt="">`:icon(audio?'music':isImage(m)?'scene':'film')}</span><span class="cm-file-text" title="${esc(m.location||m.name)}"><strong class="cm-file-name"><span class="cm-name-head">${esc(m.name.slice(0,cut))}</span><span class="cm-name-tail">${esc(m.name.slice(cut))}</span></strong><small class="cm-file-meta">${esc(info)}</small></span>${m.linked?'':`<span class="cm-trash-size" title="Копия внутри CreoMaker">${bytes(m.size||0)}</span>`}<button type="button" class="cm-text-button" data-trash-restore aria-label="Вернуть: ${esc(m.name)}">Вернуть</button><button type="button" class="icon-button small" data-trash-delete title="Удалить навсегда" aria-label="Удалить навсегда: ${esc(m.name)}">${icon('trash')}</button></div>`;}).join('');
+  watchRows($('cm-trash-list'));
+  $('cm-trash-note').textContent=note||'Исходники на диске не удаляются';$('cm-trash-empty').textContent='Очистить'+(size?' · '+bytes(size):'');
+  if(row>=0)$('cm-trash-list').children[Math.min(row,list.length-1)].querySelector(part).focus({preventScroll:true});
+ }
+ async function deleteFromTrash(list){
+  const copies=list.filter(m=>!m.linked),size=bytes(copiesSize(copies)),one=list.length===1;
+  // A link costs nothing and its file stays on the disk. A copy may be the last one, so it is deleted only after a question.
+  if(copies.length&&!await askConfirm(one?'Удалить навсегда?':'Очистить корзину?',(one?'CreoMaker удалит свою копию этого файла, '+size+'.':'CreoMaker удалит свои копии: '+plural(copies.length,'файл','файла','файлов')+', '+size+'.')+' Если исходного файла у вас больше нет, вернуть его не получится.',one?'Удалить':'Очистить',true))return;
+  const {freed,held,busy:needed}=await forget(list.map(m=>m.id));
+  const later=held?(held===1?'Одну копию':plural(held,'копию','копии','копий'))+' держит другая программа, CreoMaker удалит '+(held===1?'её':'их')+' при следующем запуске.':needed.length?(needed.length===1?'Один файл':plural(needed.length,'файл','файла','файлов'))+' сейчас читает экспорт. Удалить можно, когда он закончится.':'';
+  if($('cm-trash-dialog').open)renderTrash(later);else status((one?'Файл удалён':'Корзина очищена')+(freed?', освобождено '+bytes(freed):'')+'.'+(later?' '+later:''));
+ }
+ function openTrash(){const dialog=$('cm-trash-dialog');if(!dialog.open)dialog.showModal();$('cm-trash-list').scrollTop=0;renderTrash();}
  async function upload(files,kind){if(importTask)throw Error('Дождитесь добавления предыдущих файлов.');uploadController=new AbortController();importTask=uploadFiles(files,kind,uploadController.signal).finally(()=>{importTask=null;uploadController=null;updateEstimate();});updateEstimate();return importTask;}
+ /** Starts up to `lanes` calls at once and hands their results to `done` in the order of the items. */
+ async function inOrder(items,lanes,start,done){
+  const running=[];let next=0;
+  const fill=()=>{while(next<items.length&&running.length<lanes)running.push(start(items[next++]).then(value=>({value}),error=>({error})));};
+  for(const item of items){fill();await done(item,await running.shift());}
+ }
+ /** Files on this computer stay where they are and are only read, so several are read at once. A file is in the list
+     as soon as it is ready, and the first one that suits the mode opens at once. */
  async function uploadFiles(files,kind,signal){
-  const selected=[...files].filter(f=>P.accepts(kind,f.name));if(!selected.length)throw Error('Нет подходящих медиафайлов.');let added=0,last=null;const failed=[],imported=[];
-  for(const file of selected){const local=localPath(file);status(`${local?'Подключение без копирования':'Копирование на этот компьютер'}: ${added+failed.length+1}/${selected.length} · ${file.name}`);
-   try{const m=local?await api('link',{method:'POST',data:{kind,path:local},signal}):await api('upload?kind='+kind+'&name='+encodeURIComponent(file.name),{method:'POST',body:file,signal});
-    // Linking the same file twice returns the existing library entry.
-    if(refs.has(m.id))media[media.findIndex(x=>x.id===m.id)]=m;else media.push(m);refs.set(m.id,m);added++;last=m;imported.push(m);
-    if(kind==='inputs'){if(!workspace.selected.includes(m.id))workspace.selected.push(m.id);workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(v=>v!==m.id);}
-    else if(!workspace[kind].some(v=>(typeof v==='string'?v:v.id)===m.id))workspace[kind].push(idKinds.has(kind)?m.id:{id:m.id,volume:8});
-    if(kind==='tails'&&settleTails())settingsHTML();await persist();}
-   catch(e){if(signal.aborted)throw e;failed.push(file.name+': '+e.message);}}
-  renderFiles();renderLibrary();if(kind!=='inputs')updateStage();
-  if(failed.length)status('Добавлено '+added+' из '+selected.length+'. Не добавлены: '+failed.slice(0,3).join('; '),true);else status('');
-  // The import ends here; the first preview renders independently and never holds the run button.
-  // Open the first file of this import that the current mode can process (a photo is skipped in Подготовка).
-  const first=imported.find(m=>!(videoOnly()&&isImage(m)))||last;
-  if(kind==='inputs'&&first)selectFile(first.id).catch(e=>status(userMessage(e),true));}
+  const selected=[...files].filter(f=>P.accepts(kind,f.name)).map(file=>({file,path:localPath(file)}));if(!selected.length)throw Error('Нет подходящих медиафайлов.');
+  const linked=selected.every(x=>x.path),failed=[];let count=0,shown=performance.now(),last=null,open=kind==='inputs';
+  const send=({file,path})=>path?api('link',{method:'POST',data:{kind,path},signal}):api('upload?kind='+kind+'&name='+encodeURIComponent(file.name),{method:'POST',body:file,signal});
+  const add=m=>{
+   // Linking the same file twice returns the existing library entry.
+   replaceMedia(m);last=m;if(inTrash(m.id))workspace.trash=workspace.trash.filter(t=>t.id!==m.id);
+   if(kind==='inputs'){if(!workspace.selected.includes(m.id))workspace.selected.push(m.id);}
+   else if(!workspace[kind].some(v=>(typeof v==='string'?v:v.id)===m.id))workspace[kind].push(idKinds.has(kind)?m.id:{id:m.id,volume:8});
+   if(kind==='tails'&&settleTails())settingsHTML();
+  };
+  const show=async()=>{shown=performance.now();if(kind==='inputs')renderFiles();else{renderLibrary();updateStage();}await persist();};
+  const openFile=m=>{open=false;selectFile(m.id).catch(e=>status(userMessage(e),true));};
+  const progress=()=>status(`${linked?'Подключение без копирования':'Копирование на этот компьютер'}: ${Math.min(count+1,selected.length)}/${selected.length} · ${selected[Math.min(count,selected.length-1)].file.name}`);
+  progress();
+  await inOrder(selected,linked?Math.min(8,Math.max(2,navigator.hardwareConcurrency||4)):1,send,async({file},{value,error})=>{
+   if(error){if(signal.aborted)throw error;failed.push(file.name+': '+error.message);}else add(value);
+   count++;progress();
+   // A photo is skipped in «Подготовка», so it does not open while a video may still follow.
+   if(value&&open&&!(videoOnly()&&isImage(value))){await show();openFile(value);}else if(performance.now()-shown>300)await show();
+  });
+  await show();
+  if(failed.length)status('Добавлено '+(count-failed.length)+' из '+selected.length+'. Не добавлены: '+failed.slice(0,3).join('; '),true);else status('');
+  // The import ends here; the viewer opens the clip by itself and never holds the run button.
+  if(open&&last)openFile(last);}
 
  /* ---------- Editor ---------- */
  const compactPreview=matchMedia('(max-width:600px)');
@@ -506,15 +588,15 @@
   wrap.hidden=false;if(btn)btn.disabled=true;
   if(bar)bar.value=p.percent||0;
   if(pct)pct.textContent=(p.percent||0)+'%';
-  if(st)st.textContent=p.message||(p.status==='extracting'?'Распаковка файлов в библиотеку…':'Скачивание библиотеки…');
+  if(st)st.textContent=p.message||(p.status==='extracting'?'Распаковка файлов…':'Скачивание…');
   if(p.status==='ready'){
    setTimeout(()=>{wrap.hidden=true;banner.hidden=true;},1500);
-   status('Библиотека успешно установлена и готова к работе!');
+   status('Базовый набор готов: хвосты и музыка в медиатеке.');
    refreshLibrary();
   }else if(p.status==='error'){
    if(btn)btn.disabled=false;
    if(st)st.textContent='Ошибка скачивания: '+(p.error||'сбой сети');
-   status('Не удалось скачать библиотеку: '+(p.error||'сбой сети'),true);
+   status('Не удалось скачать базовый набор: '+(p.error||'сбой сети'),true);
   }
  }
  async function checkAssetsStatus(){
@@ -624,17 +706,17 @@
  window.openOutputDir=openRootFolder;
 
  const trackInfo=m=>{if(m.missing)return 'Файл не найден';const d=m.probe?.duration||thumbs.get(m.id)?.duration;return d>0&&Number.isFinite(d)?clock(d):'';};
- function renderLibrary(){for(const kind of ['tails','intros','music','tailMusic']){const selected=workspace[kind];const files=media.filter(m=>m.kind===kind);const order=new Map(selected.map((v,i)=>[typeof v==='string'?v:v.id,i]));files.sort((a,b)=>(order.get(a.id)??10000)-(order.get(b.id)??10000));
+ function renderLibrary(){for(const kind of layerKinds){const selected=workspace[kind];const files=shown(kind);const order=new Map(selected.map((v,i)=>[typeof v==='string'?v:v.id,i]));files.sort((a,b)=>(order.get(a.id)??10000)-(order.get(b.id)??10000));
   const video=idKinds.has(kind),noun=kind==='intros'?'вставку':'хвост',several=video&&selected.length>1;
   $('cm-'+kind+'-list').innerHTML=files.map(m=>{const found=selected.find(v=>(typeof v==='string'?v:v.id)===m.id);
    let thumb='';if(video){const t=thumbs.get(m.id);if(!t&&!m.missing)requestThumb({id:m.id,kind,url:mediaURL(m.id),image:false});thumb=`<span class="cm-thumb${t&&(t.height||0)>(t.width||0)?' is-portrait':''}" data-track-thumb="${m.id}">${t?.url?`<img src="${t.url}" alt="">`:icon('film')}</span>`;}
    else{if(!thumbs.has(m.id)&&!m.missing)requestThumb({id:m.id,kind,url:mediaURL(m.id),audio:true});thumb=`<span class="cm-thumb is-audio">${icon('music')}</span>`;}
    if(several&&found)thumb+=`<span class="cm-track-order" aria-hidden="true">${order.get(m.id)+1}</span>`;
-   return `<div class="cm-track" data-track-id="${m.id}" data-kind="${kind}"${video?' draggable="true"':''}><input type="checkbox" aria-label="Использовать ${esc(m.name)}" ${found?'checked':''}>${thumb}<span class="cm-track-name" title="${esc(m.missing?missingNote(m):m.location||m.name)}">${esc(m.name.replace(/\.[^.]+$/,''))}<small data-track-info="${m.id}">${trackInfo(m)}</small></span>${m.missing?`<button type="button" class="cm-badge cm-badge-missing" data-relink-file>нет файла</button>`:''}${video?`<button type="button" class="icon-button" data-order="-1" aria-label="Переместить ${noun} ${esc(m.name)} выше" title="Выше"><span class="cm-up">${icon('chevron')}</span></button><button type="button" class="icon-button" data-order="1" aria-label="Переместить ${noun} ${esc(m.name)} ниже" title="Ниже"><span class="cm-down">${icon('chevron')}</span></button>`:`<label class="cm-volume" title="Громкость"><input type="number" min="0" max="200" value="${found?.volume??8}" aria-label="Громкость ${esc(m.name)}, %">%</label>`}${kind==='music'?`<button type="button" class="icon-button cm-play-mix" data-play-mix aria-label="Прослушать вместе с видео: ${esc(m.name)}" title="Вместе с видео">${icon('film')}</button>`:''}<button type="button" class="icon-button" data-play-track aria-label="${video?'Посмотреть':'Прослушать'} ${esc(m.name)}" title="${video?'Посмотреть':'Прослушать'}">${icon('play')}</button></div>`;}).join('')||'<p class="hint">Пусто. Нажмите «Добавить» или положите файлы в папку.</p>';
+   return `<div class="cm-track" data-track-id="${m.id}" data-kind="${kind}"${video?' draggable="true"':''}><input type="checkbox" aria-label="Использовать ${esc(m.name)}" ${found?'checked':''}>${thumb}<span class="cm-track-name" title="${esc(m.missing?missingNote(m):m.location||m.name)}">${esc(m.name.replace(/\.[^.]+$/,''))}<small data-track-info="${m.id}">${trackInfo(m)}</small></span>${m.missing?`<button type="button" class="cm-badge cm-badge-missing" data-relink-file>нет файла</button>`:''}${video?`<button type="button" class="icon-button" data-order="-1" aria-label="Переместить ${noun} ${esc(m.name)} выше" title="Выше"><span class="cm-up">${icon('chevron')}</span></button><button type="button" class="icon-button" data-order="1" aria-label="Переместить ${noun} ${esc(m.name)} ниже" title="Ниже"><span class="cm-down">${icon('chevron')}</span></button>`:`<label class="cm-volume" title="Громкость"><input type="number" min="0" max="200" value="${found?.volume??8}" aria-label="Громкость ${esc(m.name)}, %">%</label>`}${kind==='music'?`<button type="button" class="icon-button cm-play-mix" data-play-mix aria-label="Прослушать вместе с видео: ${esc(m.name)}" title="Вместе с видео">${icon('film')}</button>`:''}<button type="button" class="icon-button" data-play-track aria-label="${video?'Посмотреть':'Прослушать'} ${esc(m.name)}" title="${video?'Посмотреть':'Прослушать'}">${icon('play')}</button>${m.builtin?'':`<button type="button" class="icon-button cm-track-remove" data-remove-track aria-label="Убрать в корзину: ${esc(m.name)}" title="В корзину">${icon('close')}</button>`}</div>`;}).join('')||'<p class="hint">Пусто. Нажмите «Добавить» или положите файлы в папку.</p>';
   $('cm-'+kind+'-count').textContent=selected.length+' / '+files.length;}
   syncPlayingButtons();renderIntroPicks();updateTailFields();updateEstimate();checkAssetsStatus();}
  /* Intros are chosen right under the «Начальная вставка» switch; the Library keeps the full list and order. */
- function renderIntroPicks(){const box=$('cm-intro-picks');if(!box)return;const all=media.filter(m=>m.kind==='intros');
+ function renderIntroPicks(){const box=$('cm-intro-picks');if(!box)return;const all=shown('intros');
   box.innerHTML=all.length?all.map(m=>{const on=workspace.intros.includes(m.id);return `<button type="button" class="cm-chip${on?' active':''}" data-intro-pick="${m.id}" aria-pressed="${on}" title="${esc(m.name)}">${icon(on?'check':'plus')}<span>${esc(m.name.replace(/\.[^.]+$/,''))}</span></button>`;}).join('')+`<button type="button" class="cm-link-button" data-goto-view="library">Порядок — в медиатеке${icon('chevron')}</button>`
    :'<span class="hint">В медиатеке пока нет вставок.</span><button type="button" class="cm-link-button" data-add-intro>Добавить файл…</button>';}
 
@@ -756,25 +838,29 @@
  function events(){source?.close();source=new EventSource('/api/creo/events?token='+token);source.addEventListener('job',e=>jobEvent(JSON.parse(e.data)));source.addEventListener('assets-progress',e=>updateAssetsProgressUI(JSON.parse(e.data)));source.onerror=()=>status('Связь с обработчиком прервана, восстанавливаем. Если не поможет, перезапустите CreoMaker.',true);}
  async function reuseJob(){const r=await api('job-request?id='+encodeURIComponent(selectedJob));checkpoint('настройки задачи');const missing=[];
   const settings={...r.settings};delete settings.encoder;delete settings.tailMode;delete settings.musicMode;workspace.settings=migrateQuality({...initial,...settings});
-  const keep=(id,kind)=>{const ok=refs.get(id)?.kind===kind;if(!ok)missing.push(id);return ok;};
-  workspace.selected=(r.inputs||[]).filter(id=>keep(id,'inputs'));workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(id=>!workspace.selected.includes(id));
+  const keep=(id,kind)=>{const ok=inUse(id)&&refs.get(id).kind===kind;if(!ok)missing.push(id);return ok;};
+  await recall([...(r.inputs||[]),...(settings.mode==='tiktok'?[]:layerKinds.flatMap(kind=>(r[kind]||[]).map(idOf)))]);
+  workspace.selected=(r.inputs||[]).filter(id=>keep(id,'inputs'));
   if(settings.mode!=='tiktok'){workspace.tails=(r.tails||[]).filter(id=>keep(id,'tails'));workspace.intros=(r.intros||[]).filter(id=>keep(id,'intros'));for(const k of ['music','tailMusic'])workspace[k]=(r[k]||[]).filter(v=>keep(v.id,k));}
   for(const [id,e]of Object.entries(r.edits||{}))if(refs.has(id)){delete e.overlays;workspace.edits[id]=e;}
   settingsHTML();renderFiles();renderLibrary();updateMode();save();window.CreoShell?.showView('edit');
   if(workspace.selected.length&&!workspace.selected.includes(current?.id))await selectFile(workspace.selected[0]);
-  status('Настройки задачи снова в монтаже'+(missing.length?' · отсутствуют '+plural(missing.length,'файл','файла','файлов'):'')+'. '+(isMac()?'⌘Z':'Ctrl+Z')+' вернёт прежние.');}
+  status('Настройки задачи снова в монтаже'+(missing.length?' · '+plural(missing.length,'файл отсутствует','файла отсутствуют','файлов отсутствуют'):'')+'. '+(isMac()?'⌘Z':'Ctrl+Z')+' вернёт прежние.');}
 
  /* ---------- Open / close ---------- */
  async function open(){visible=true;if(opening)return opening;if(loaded){events();updateStage();return;}
   opening=(async()=>{status('Подключаем локальный CreoMaker…');token=sessionStorage.getItem('creoToken');let catalog;
    if(token){try{catalog=await api('catalog');}catch{token=null;sessionStorage.removeItem('creoToken');}}
    if(!token){const res=await fetch('/api/creo/session');const auth=await res.json();if(!res.ok)throw Error(auth.error);token=auth.token;sessionStorage.setItem('creoToken',token);catalog=await api('catalog');}
-   platform=catalog.platform||'win32';configurePlatform();media=catalog.media;refs.clear();media.forEach(m=>refs.set(m.id,m));jobs=catalog.jobs;busy=jobs.some(j=>j.status==='running');available=!!catalog.available;const saved=await workspaceStore.getSetting('creoWorkspace');let dropped=[];
+   platform=catalog.platform||'win32';configurePlatform();refs.clear();for(const m of catalog.media)refs.set(m.id,m);media=catalog.media.filter(m=>!m.forgotten);jobs=catalog.jobs;busy=jobs.some(j=>j.status==='running');available=!!catalog.available;const saved=await workspaceStore.getSetting('creoWorkspace');let dropped=[];
    if(saved&&saved.settings){
      const s={...initial,...saved.settings};
      if(!s._speedVersion||s._speedVersion<2){s.noise=false;s._speedVersion=2;}
      migrateQuality(s);
-     workspace={...blankWorkspace(),...saved,settings:s};workspace.selected=workspace.selected.filter(id=>refs.has(id));for(const kind of ['tails','intros','music','tailMusic'])workspace[kind]=(workspace[kind]||[]).filter(v=>refs.has(typeof v==='string'?v:v.id));
+     workspace={...blankWorkspace(),...saved,settings:s};
+     // Up to 1.3.0 removed files were only hidden and came back all together.
+     if(saved.hiddenInputs){const marked=new Set(saved.hiddenSelected),there=new Set(workspace.trash.map(t=>t.id));workspace.trash=[...workspace.trash,...saved.hiddenInputs.filter(id=>!there.has(id)).map(id=>({id,at:Date.now(),was:marked.has(id)}))];delete workspace.hiddenInputs;delete workspace.hiddenSelected;}
+     tidy();
     const n=P.normalizePresets(saved.userPresets);workspace.userPresets=n.presets;dropped=n.dropped;if(dropped.length)workspace.rejectedPresets=[...(saved.rejectedPresets||[]),...(saved.userPresets||[]).filter(p=>!n.presets.some(x=>x.id===p?.id))].slice(-40);save();}
    else{workspace=blankWorkspace();workspace.selected=visibleInputs().map(m=>m.id);for(const kind of ['tails','music','tailMusic'])workspace[kind]=everything(kind);}
    settleTails();
@@ -782,14 +868,16 @@
    settingsHTML();renderFiles();renderLibrary();updateMode();renderActive();renderJobs();$('cm-cancel').disabled=$('cm-cancel').hidden=!busy;updateUndo();if(visible)events();
    // Reopening the app shows a clip right away instead of an empty viewer over a full batch.
    if(!current)showFirstClip();
+   // The file of a link is still on the disk, so after a month the trash lets the link go by itself. Copies wait for the user.
+   {const old=workspace.trash.filter(t=>refs.get(t.id).linked&&Date.now()-t.at>30*86400e3).map(t=>t.id);if(old.length)forget(old).catch(()=>{});}
    offerShellOnce();
    status(!available?'FFmpeg не найден. Запустите CreoMaker через файл запуска.':dropped.length?'Повреждённые пресеты не загружены ('+dropped.map(d=>d.name).join(', ')+'). Остальные настройки восстановлены.':'',!available||!!dropped.length);
   })().catch(e=>{loaded=false;throw e;}).finally(()=>{opening=null;});return opening;}
- function setVisible(value){visible=value;if(!value){stopInlineAudio();editor.pause();for(const id of ['cm-player-dialog','cm-plan-dialog','cm-advanced-dialog','cm-confirm-dialog'])if($(id)?.open)$(id).close();$('cm-player').pause();source?.close();source=null;}}
+ function setVisible(value){visible=value;if(!value){stopInlineAudio();editor.pause();for(const id of ['cm-player-dialog','cm-plan-dialog','cm-advanced-dialog','cm-confirm-dialog','cm-trash-dialog'])if($(id)?.open)$(id).close();$('cm-player').pause();source?.close();source=null;}}
  async function close(){$('cm-meta-status').textContent='';$('cm-meta-fields').replaceChildren();
   uploadController?.abort();if(importTask)await importTask.catch(()=>{});if(opening)await opening.catch(()=>{});setVisible(false);if(!loaded&&!token)return;if(loaded)await persist().catch(()=>{});source?.close();
   if(token)await api('session',{method:'DELETE'}).catch(()=>{});token=null;opened++;editor.release();thumbs.clear();thumbQueue.length=0;history.clear();sessionStorage.removeItem('creoToken');loaded=false;current=null;media=[];jobs=[];refs.clear();workspace=blankWorkspace();closePresetForm();closeCopyPanel();
-  for(const id of ['cm-files','cm-results','cm-jobs','cm-log','cm-tails-list','cm-intros-list','cm-music-list','cm-tailMusic-list','cm-plan-list','cm-plan-warnings','cm-user-preset'])$(id)?.replaceChildren();
+  for(const id of ['cm-files','cm-results','cm-jobs','cm-log','cm-tails-list','cm-intros-list','cm-music-list','cm-tailMusic-list','cm-plan-list','cm-plan-warnings','cm-user-preset','cm-trash-list'])$(id)?.replaceChildren();
   for(const id of ['cm-player','cm-player-image'])$(id)?.removeAttribute('src');if($('cm-player-image'))$('cm-player-image').hidden=true;if($('cm-player'))$('cm-player').hidden=true;
   for(const id of ['cm-selected-name','cm-player-name','cm-output-path','cm-progress-label','cm-status','cm-job-title','cm-job-error','cm-preset-state','cm-run-reason','cm-active-label']){const el=$(id);if(el)el.textContent='';}
   clearToast();
@@ -822,7 +910,7 @@
  on('cm-library-refresh','click',async()=>{
   const button=$('cm-library-refresh');
   button.disabled=true;
-  try{await refreshLibrary();status('Библиотека обновлена.');}
+  try{await refreshLibrary();status('Медиатека обновлена.');}
   finally{button.disabled=false;}
  });
  on('cm-assets-download-btn','click',triggerAssetsDownload);
@@ -837,20 +925,7 @@
   const row=e.target.closest('[data-media-id]');if(!row)return;
   const id=row.dataset.mediaId;
   if(e.target.closest('[data-relink-file]'))return relink(id);
-  if(e.target.closest('[data-remove-file]')){
-   checkpoint('удаление файла');
-   workspace.hiddenSelected=(workspace.hiddenSelected||[]).filter(v=>v!==id).concat(workspace.selected.includes(id)?[id]:[]);
-   workspace.hiddenInputs=[...new Set([...(workspace.hiddenInputs||[]),id])];
-   workspace.selected=workspace.selected.filter(v=>v!==id);
-   if(current?.id===id){
-    const remaining=visibleInputs().filter(m=>m.id!==id);
-    current=null;opened++;
-    if(remaining.length)selectFile(remaining[0].id).catch(err=>status(userMessage(err),true));else updateStage();
-   }
-   save();renderFiles();
-   status('Файл убран из списка. Его можно вернуть кнопкой «Вернуть убранные» внизу списка.');
-   return;
-  }
+  if(e.target.closest('[data-remove-file]'))return toTrash([id]);
   if(e.target.closest('[data-select-file]'))return selectFile(id,{showEditor:true});
  });
  on('cm-files','change',e=>{if(e.target.type!=='checkbox')return;const id=e.target.closest('[data-media-id]').dataset.mediaId;checkpoint('состав пакета','batch:'+id);workspace.selected=e.target.checked?[...new Set([...workspace.selected,id])]:workspace.selected.filter(v=>v!==id);save();renderFiles();});
@@ -868,14 +943,14 @@
  for(const [id,key]of [['cm-noise','noise'],['cm-tailmix','tailmix'],['cm-intro','intro'],['cm-music-mix','musicMix'],['cm-music-normalize','musicNormalize'],['cm-tail-no-music','tailNoMusic'],['cm-tail-seconds','tailSeconds'],['cm-fade','fade'],['cm-flip','flip'],['cm-metadata','metadata'],['cm-country','country'],['cm-metadata-title','metadataTitle']])
   on(id,'change',e=>{if(!e.target.checkValidity()){e.target.reportValidity();return;}checkpoint('параметр','setting:'+key);workspace.settings[key]=e.target.type==='checkbox'?e.target.checked:(e.target.tagName==='SELECT'||e.target.type==='text'&&!e.target.dataset.decimal)?e.target.value:Number(e.target.value);profileStatus();
    // Turning the intro on with nothing chosen picks the first intro, so the switch never leads to a blocked run.
-   if(key==='intro'&&e.target.checked&&!workspace.intros.length){const first=media.find(m=>m.kind==='intros'&&!m.missing);if(first){workspace.intros=[first.id];renderLibrary();}}
+   if(key==='intro'&&e.target.checked&&!workspace.intros.length){const first=shown('intros').find(m=>!m.missing);if(first){workspace.intros=[first.id];renderLibrary();}}
    if(key==='tailmix'){delete workspace.tailsWait;if(e.target.checked&&!workspace.tails.length)chooseTails(e.target);}
    save();updateEstimate();if(['tailmix','intro','musicMix','tailNoMusic','tailSeconds','fade'].includes(key)){updateTailFields();syncTailPills();}updateStage();});
  /** The tail switch was turned on with nothing chosen: take all tails, and with an empty library show where they are added. */
  function chooseTails(input){
   workspace.tails=everything('tails');renderLibrary();if(workspace.tails.length)return;
   workspace.settings.tailmix=input.checked=false;workspace.tailsWait=true;
-  window.CreoShell?.showView('library');status('Хвостов пока нет. Добавьте свои или скачайте базовую библиотеку.');}
+  window.CreoShell?.showView('library');status('Хвостов пока нет. Добавьте свои или скачайте базовый набор.');}
  /* Volume of the clip's own sound (0–200 %, 100 = as recorded), set in the mixer next to the tracks. */
  function setVideoVolume(value,commit){const v=Math.max(0,Math.min(200,Math.round(Number(value))));if(!Number.isFinite(v))return;
   if(workspace.settings.videoVolume!==v){checkpoint('громкость видео','setting:videoVolume');workspace.settings.videoVolume=v;}
@@ -926,22 +1001,17 @@
   list.addEventListener('drop',e=>{if(!dragged||!spot)return;e.preventDefault();const id=dragged.dataset.trackId,rest=workspace[kind].filter(v=>v!==id),at=rest.indexOf(spot.id);
    checkpoint(kind==='intros'?'порядок вставок':'порядок хвостов');rest.splice(at<0?rest.length:at+(spot.after?1:0),0,id);workspace[kind]=rest;renderLibrary();save();});
   list.addEventListener('dragend',()=>{dragged?.classList.remove('is-dragged');dragged=null;clear();});}
- on('cm-library','click',e=>{const all=e.target.closest('[data-library-all]');if(all){const kind=all.dataset.libraryAll;checkpoint('слои');workspace[kind]=media.filter(m=>m.kind===kind).map(m=>idKinds.has(kind)?m.id:{id:m.id,volume:workspace[kind].find(t=>t.id===m.id)?.volume??8});renderLibrary();save();return;}
+ on('cm-library','click',e=>{const all=e.target.closest('[data-library-all]');if(all){const kind=all.dataset.libraryAll;checkpoint('слои');workspace[kind]=shown(kind).map(m=>idKinds.has(kind)?m.id:{id:m.id,volume:workspace[kind].find(t=>t.id===m.id)?.volume??8});renderLibrary();save();return;}
   const none=e.target.closest('[data-library-none]');if(none){checkpoint('слои');workspace[none.dataset.libraryNone]=[];renderLibrary();save();return;}
   const row=e.target.closest('[data-track-id]');if(!row)return;const m=refs.get(row.dataset.trackId);if(!m)return;
   if(e.target.closest('[data-relink-file]'))return relink(m.id);
+  if(e.target.closest('[data-remove-track]'))return toTrash([m.id]);
   if(e.target.closest('[data-play-mix]'))return playMix({id:m.id,volume:Number(row.querySelector('input[type=number]')?.value??8)});
   if(e.target.closest('[data-play-track]')){const kind=row.dataset.kind;if(idKinds.has(kind)){stopInlineAudio();openPlayer({url:mediaURL(m.id),name:m.name,audio:false,volume:1});}else{const volInput=row.querySelector('input[type=number]'),rawVol=volInput?Number(volInput.value):(workspace[kind].find(v=>v.id===m.id)?.volume??8);toggleInlineAudio(kind,m.id,mediaURL(m.id),rawVol,m.name);}return;}
   if(e.target.closest('.cm-tiles .cm-thumb'))return row.querySelector('input[type=checkbox]').click();
   const move=e.target.closest('[data-order]');if(move){const list=workspace[row.dataset.kind],index=list.indexOf(m.id),target=index+Number(move.dataset.order);if(index>=0&&target>=0&&target<list.length){checkpoint(row.dataset.kind==='intros'?'порядок вставок':'порядок хвостов');[list[index],list[target]]=[list[target],list[index]];renderLibrary();save();$('cm-'+row.dataset.kind+'-list')?.querySelector(`[data-track-id="${m.id}"] [data-order="${move.dataset.order}"]`)?.focus();}}});
  on('cm-empty-pick','click',()=>$('cm-pick-inputs').click());on('cm-drop-pick','click',()=>$('cm-pick-inputs').click());
- on('cm-toggle-all-files','click',()=>{
-  const all=visibleInputs();if(!all.length)return;
-  checkpoint('выбор всех файлов');
-  const allChecked=all.every(m=>workspace.selected.includes(m.id));
-  workspace.selected=allChecked?[]:all.map(m=>m.id);
-  save();renderFiles();
- });
+ on('cm-toggle-all-files','change',e=>{checkpoint('выбор всех файлов');workspace.selected=e.target.checked?visibleInputs().map(m=>m.id):[];save();renderFiles();});
  on('cm-library-folder','click',()=>openLibraryFolder());
  document.querySelector('.cm-layers-grid')?.addEventListener('click',e=>{const b=e.target.closest('[data-library-folder]');if(!b)return;e.preventDefault();openLibraryFolder(b.dataset.libraryFolder).catch(err=>status(userMessage(err),true));});
  on('cm-reset-edit','click',()=>{if(!current)return;checkpoint('сброс монтажа');workspace.edits[current.id]={start:0,end:current.probe.duration,strength:18,zones:[],time:0};save();renderFiles();editor.open(null);updateStage();status('Монтаж файла сброшен. Ctrl+Z — вернуть.');});
@@ -975,7 +1045,6 @@
  on('cm-reset-dir-btn','click',()=>setOutputDir(''));
  on('cm-output-mode','click',async e=>{const b=e.target.closest('[data-output-mode]');if(b&&b.getAttribute('aria-checked')!=='true')await setOutputMode(b.dataset.outputMode==='beside');});
  on('cm-pick-relink','change',async e=>{const file=e.target.files[0];e.target.value='';await relinkPicked(file);});
- on('cm-delete-copies','click',deleteHiddenCopies);
  on('cm-dir-browse-btn','click',async()=>{
   const inp=$('cm-dir-input');
   if(window.creoDesktop?.selectDirectory){
@@ -997,13 +1066,16 @@
  on('cm-quality-toggle','change',e=>{checkpoint('качество','setting:quality');workspace.settings.quality=e.target.checked;applyQuality(workspace.settings);syncQuality();save();updateEstimate();
   status(e.target.checked?'Качество: чище картинка, обработка медленнее.':'Скорость: самая быстрая обработка на этом компьютере.');});
  on('cm-detect-gpu','click',async()=>{$('cm-detect-gpu').disabled=true;status('Проверяем видеокарту…');try{const h=await detectHardware('?refresh=1');const readable=(h?.available||[]).map(a=>encoderNames[a]||a);$('cm-hardware').textContent=readable.length?'Доступно: '+[...new Set(readable)].join(', ')+'. CreoMaker сам выбирает самый быстрый способ.':'Видеокарта не подошла, кодирует процессор.';status('Готово: '+(encoderNames[h?.preferred]||'Процессор'));}finally{$('cm-detect-gpu').disabled=false;}});
- on('cm-empty-list','click',async()=>{if(busy||importTask)throw Error('Дождитесь обработки или загрузки.');checkpoint('скрытие списка');workspace.hiddenSelected=[...new Set([...(workspace.hiddenSelected||[]).filter(id=>(workspace.hiddenInputs||[]).includes(id)),...workspace.selected])];workspace.hiddenInputs=media.filter(m=>m.kind==='inputs').map(m=>m.id);workspace.selected=[];current=null;opened++;await persist();renderFiles();updateStage();status('Список очищен. Файлы остались в локальной библиотеке — их можно вернуть.');});
- const restore=async()=>{checkpoint('возврат списка');const back=(workspace.hiddenInputs||[]).filter(id=>refs.has(id)),marks=new Set(workspace.hiddenSelected||[]),picked=back.filter(id=>marks.has(id)&&!workspace.selected.includes(id));
-  workspace.selected=[...workspace.selected,...picked];workspace.hiddenInputs=[];workspace.hiddenSelected=[];dismissToasts(/^(Файл убран|Список очищен)/);await persist();renderFiles();updateStage();if(!current)showFirstClip();
-  const n=back.length,head=n===1?'Файл возвращён в список':plural(n,'файл','файла','файлов')+' возвращены в список';
-  status(!n?'Убранных файлов нет.':picked.length===n?head+' и снова в пакете.':!picked.length?head+'. Отметьте нужные для обработки.':head+', прежние отметки восстановлены.');};
- on('cm-restore-list','click',restore);
- on('cm-retry-job','click',async()=>{const request=await api('job-request?id='+encodeURIComponent(selectedJob));const j=await api('jobs',{method:'POST',data:request,query:busy?'?queue=1':''});selectedJob=j.id;jobEvent(j);status(j.status==='queued'?'Повтор задачи добавлен в очередь.':'Задача повторно запущена с сохранёнными параметрами.');});
+ on('cm-remove-files','click',()=>toTrash(visibleInputs().filter(m=>workspace.selected.includes(m.id)).map(m=>m.id)));
+ for(const b of document.querySelectorAll('[data-open-trash]'))b.addEventListener('click',openTrash);
+ on('cm-trash-close','click',()=>$('cm-trash-dialog').close());
+ on('cm-trash-list','click',e=>{const m=refs.get(e.target.closest('[data-trash-id]')?.dataset.trashId);if(!m)return;
+  if(e.target.closest('[data-trash-restore]'))return fromTrash([m.id]);if(e.target.closest('[data-trash-delete]'))return deleteFromTrash([m]);});
+ on('cm-trash-restore','click',()=>fromTrash(workspace.trash.map(t=>t.id)));
+ on('cm-trash-empty','click',()=>deleteFromTrash(trashed()));
+ on('cm-retry-job','click',async()=>{const request=await api('job-request?id='+encodeURIComponent(selectedJob)),lost=(request.inputs||[]).find(id=>!refs.has(id));
+  if(lost)throw Error('Исходника «'+(jobs.find(j=>j.id===selectedJob)?.sources?.find(s=>s.id===lost)?.name||'без имени')+'» больше нет в CreoMaker. Добавьте файл и запустите обработку заново.');
+  const j=await api('jobs',{method:'POST',data:request,query:busy?'?queue=1':''});selectedJob=j.id;jobEvent(j);status(j.status==='queued'?'Повтор задачи добавлен в очередь.':'Задача повторно запущена с сохранёнными параметрами.');});
  on('cm-reuse-job','click',reuseJob);
  on('cm-clear-jobs','click',async()=>{
   const finished=jobs.filter(j=>terminal.has(j.status));
@@ -1031,7 +1103,7 @@
    status('Задача удалена из списка.');
   }catch(e){status('Не удалось удалить задачу: '+e.message,true);}
  });
- on('cm-results','click',e=>{const src=e.target.closest('[data-open-source]');if(src){const id=src.dataset.openSource;if((workspace.hiddenInputs||[]).includes(id)&&(workspace.hiddenSelected||[]).includes(id)&&!workspace.selected.includes(id))workspace.selected.push(id);workspace.hiddenSelected=(workspace.hiddenSelected||[]).filter(v=>v!==id);workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(v=>v!==id);save();window.CreoShell?.showView('edit');renderFiles();$('cm-files').querySelector(`[data-media-id="${id}"]`)?.scrollIntoView({block:'nearest'});return selectFile(id,{showEditor:true});}
+ on('cm-results','click',async e=>{const src=e.target.closest('[data-open-source]');if(src){const id=src.dataset.openSource;if(inTrash(id))fromTrash([id]);else await recall([id]);if(!known(id))throw Error('Исходный файл не найден. Возможно, его переместили или удалили.');save();window.CreoShell?.showView('edit');renderFiles();$('cm-files').querySelector(`[data-media-id="${id}"]`)?.scrollIntoView({block:'nearest'});return selectFile(id,{showEditor:true});}
   const r=e.target.closest('[data-reveal-output]');if(r){const j=jobs.find(x=>x.id===selectedJob),dir=(j?.outputDir||'').replace(/[\\/]+$/,''),sep=window.creoDesktop?.platform==='win32'?'\\':'/';if(!dir)return;if(window.creoDesktop?.revealPath)window.creoDesktop.revealPath(dir+sep+r.dataset.revealOutput);else window.creoDesktop?.openPath?.(dir);return;}
   const b=e.target.closest('[data-preview-output]');if(!b)return;const name=b.dataset.previewOutput;openPlayer({url:outputURL(selectedJob,name),name,image:P.isImage({name}),source:b.dataset.source&&refs.has(b.dataset.source)?b.dataset.source:null});});
  /* Player: result ↔ source toggle keeps the playback position for a direct comparison. */

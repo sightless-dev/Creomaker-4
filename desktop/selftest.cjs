@@ -6,7 +6,8 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
+const { once } = require('node:events');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -285,6 +286,24 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
       await js("window.CreoShell.showView('results')");
       await shot('10-export');
       await js("window.CreoShell.showView('edit')");
+
+      // 5d. The trash. Windows does not delete a file that a program has open: such a copy goes with the next deletion.
+      const uploads = path.join(app.getPath('userData'), 'data', 'uploads'), row = name => `[...document.querySelectorAll('#cm-files .cm-file')].find(r => r.textContent.includes('${name}'))`;
+      const addCopy = async name => { const file = path.join(tmp, name + '.mp4'); fs.copyFileSync(clip, file); await put(file, 'cm-pick-inputs'); await waitFor(row(name)); await sleep(500); return await js(row(name) + '.dataset.mediaId') + '.mp4'; };
+      const erase = async name => {
+        await js(row(name) + ".querySelector('[data-remove-file]').click(); document.querySelector('[data-open-trash]').click()"); await sleep(300);
+        if (name === 'held') await shot('11-trash');
+        await js("document.getElementById('cm-trash-empty').click()"); await waitFor("document.getElementById('cm-confirm-dialog').open", 10);
+        await js("document.getElementById('cm-confirm-ok').click()"); await waitFor("!document.getElementById('cm-trash-dialog').open", 10);
+        return js("document.getElementById('cm-status').textContent");
+      };
+      const held = await addCopy('held'), next = await addCopy('next'), there = file => fs.existsSync(path.join(uploads, file));
+      const holder = spawn(tools.ffmpeg, ['-v', 'error', '-re', '-stream_loop', '-1', '-i', path.join(uploads, held), '-progress', 'pipe:1', '-f', 'null', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      await once(holder.stdout, 'data');
+      const trash = { said: await erase('held'), kept: there(held) };
+      holder.kill(); await once(holder, 'close');
+      trash.then = await erase('next'); trash.left = [held, next].filter(there).length;
+      check('Trash · a copy that another program holds is deleted later', trash.kept === (process.platform === 'win32') && trash.kept === /держит другая программа/.test(trash.said) && !trash.left, JSON.stringify(trash));
     } catch (e) { check('Listen with video', false, String(e.message).slice(0, 300)); }
 
     const cspErrors = logLines.filter(l => /Content Security Policy/i.test(l));

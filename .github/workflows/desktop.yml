@@ -206,6 +206,14 @@ jobs:
       - name: Prepare bundle (lightweight, on-demand assets)
         run: node scripts/prepare-bundle.cjs --platform win --arch x64 --assets none
 
+      # Windows locks open files and has its own paths: the tests that touch files run here too, with the bundled FFmpeg.
+      - name: File tests on Windows
+        working-directory: .
+        run: |
+          New-Item -ItemType Directory -Force tools | Out-Null
+          Copy-Item desktop/bundle/bin/*.exe tools/
+          node --test tests/linked-files.test.cjs tests/creo-studio.test.cjs tests/output-dir.test.cjs tests/user-library.test.cjs tests/creo-workflow.test.cjs
+
       - name: Startup test (splash still loading when the server is ready)
         run: node scripts/test-startup.cjs
 
