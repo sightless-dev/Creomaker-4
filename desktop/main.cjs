@@ -10,7 +10,7 @@
  *     library are shipped inside the app resources;
  *   - the window simply shows http://127.0.0.1:<port>, so UI and behaviour stay identical.
  */
-const { app, BrowserWindow, Menu, shell, utilityProcess, dialog, nativeTheme, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Menu, Notification, powerSaveBlocker, shell, utilityProcess, dialog, ipcMain, screen } = require('electron');
 const fs = require('node:fs');
 const fsp = fs.promises;
 const path = require('node:path');
@@ -21,9 +21,11 @@ const CODE_ENTRIES = ['public', 'src', 'tests', 'server.cjs', 'package.json', 'R
 const BASE_PORT = Number(process.env.CREOMAKER_DESKTOP_PORT || 4291);
 const SELFTEST_DIR = process.env.CREOMAKER_SELFTEST || '';
 const isMac = process.platform === 'darwin';
+const MEDIA = /\.(mp4|mov|avi|mkv|webm|jpe?g|png|webp|bmp|tiff)$/i;
 
 // Keep desktop data separate from the browser build (which uses "CreoMaker" on macOS).
 app.setName('CreoMaker');
+app.setAppUserModelId('com.creomaker.studio'); // Windows shows notifications only for a known app id
 if (SELFTEST_DIR) {
   app.setPath('userData', path.join(require('node:os').tmpdir(), 'creomaker-selftest-' + process.pid));
 } else {
@@ -34,6 +36,10 @@ let mainWindow = null;
 let server = null;
 let origin = '';
 let quitting = false;
+let working = false;       // an export is running
+let mayLeave = false;      // the user agreed to stop it
+let openedFiles = [];      // files dropped on the app icon before the window was ready
+let uiReady = false;
 let splashDone = Promise.resolve();
 const logLines = [];
 
@@ -199,7 +205,6 @@ function buildMenu() {
       submenu: [
         { label: 'Добавить файлы…', ...keys('CmdOrCtrl+O'), click: page('window.CreoShell?.addFiles()') },
         { label: 'Создать видео', ...keys('CmdOrCtrl+Enter'), click: page('window.CreoShell?.run()') },
-        { label: 'Прослушать с музыкой', ...keys('P'), click: page('window.CreoShell?.playMix()') },
         { type: 'separator' },
         { label: 'Папка вывода креативов…', click: clickChangeDir },
         { label: 'Открыть папку вывода', click: clickOpenDir },
@@ -214,13 +219,26 @@ function buildMenu() {
     {
       label: 'Правка',
       submenu: [
-        { role: 'undo', label: 'Отменить' },
-        { role: 'redo', label: 'Повторить' },
+        { label: 'Отменить', ...keys('CmdOrCtrl+Z'), click: page('window.CreoShell?.undo()') },
+        { label: 'Повторить', ...keys('CmdOrCtrl+Shift+Z'), click: page('window.CreoShell?.redo()') },
         { type: 'separator' },
         { role: 'cut', label: 'Вырезать' },
         { role: 'copy', label: 'Копировать' },
         { role: 'paste', label: 'Вставить' },
         { role: 'selectAll', label: 'Выбрать всё' }
+      ]
+    },
+    {
+      label: 'Монтаж',
+      submenu: [
+        { label: 'Воспроизвести или остановить', ...keys('Space'), click: page("window.CreoShell?.montage('play')") },
+        { type: 'separator' },
+        { label: 'Разрезать', ...keys('S'), click: page("window.CreoShell?.montage('cut')") },
+        { label: 'Удалить фрагмент', ...keys('Delete'), click: page("window.CreoShell?.montage('remove')") },
+        { label: 'Начать ролик здесь', ...keys('I'), click: page("window.CreoShell?.montage('start')") },
+        { label: 'Закончить ролик здесь', ...keys('O'), click: page("window.CreoShell?.montage('end')") },
+        { type: 'separator' },
+        { label: 'Громкость и музыка', ...keys('P'), click: page("window.CreoShell?.montage('mixer')") }
       ]
     },
     {
@@ -265,9 +283,10 @@ function buildMenu() {
 
 
 /* ---------- Native window chrome ---------- */
+// The page paints its own background under the window buttons, so their strip is transparent.
 const CHROME = {
-  dark: { bg: '#1c1c1e', overlay: '#1c1c1e', symbol: '#d4d4d8' },
-  light: { bg: '#ececee', overlay: '#ececee', symbol: '#3f3f46' }
+  dark: { bg: '#0c0d11', overlay: '#00000000', symbol: '#d4d4d8' },
+  light: { bg: '#e6e8ef', overlay: '#00000000', symbol: '#3f3f46' }
 };
 const TITLEBAR_H = 40;
 let chromeTheme = 'dark';
@@ -277,6 +296,7 @@ function readWindowState() {
   try {
     const s = JSON.parse(fs.readFileSync(windowStateFile(), 'utf8'));
     if (!s || !Number.isFinite(s.width) || !Number.isFinite(s.height)) return null;
+    if (s.theme === 'light') chromeTheme = 'light'; // the splash and the first frame match the theme of the last session
     const visible = screen.getAllDisplays().some(d => {
       const a = d.workArea;
       return Number.isFinite(s.x) && Number.isFinite(s.y) && s.x < a.x + a.width - 80 && s.x + s.width > a.x + 80 && s.y >= a.y - 10 && s.y < a.y + a.height - 80;
@@ -289,7 +309,7 @@ function saveWindowState() {
   try {
     const maximized = mainWindow.isMaximized();
     const b = maximized ? mainWindow.getNormalBounds() : mainWindow.getBounds();
-    fs.writeFileSync(windowStateFile(), JSON.stringify({ ...b, maximized }));
+    fs.writeFileSync(windowStateFile(), JSON.stringify({ ...b, maximized, theme: chromeTheme }));
   } catch {}
 }
 
@@ -351,6 +371,51 @@ function registerIPC() {
     if (!mainWindow) return;
     if (mainWindow.isMaximized()) mainWindow.unmaximize(); else mainWindow.maximize();
   });
+  ipcMain.handle('window:set-work', (_event, work) => setWork(work));
+  ipcMain.handle('window:notify', (_event, message) => {
+    if (!mainWindow || mainWindow.isFocused() || SELFTEST_DIR || !Notification.isSupported()) return;
+    const note = new Notification({ title: String(message?.title || 'CreoMaker'), body: String(message?.body || '') });
+    note.on('click', () => { focusWindow(); runInPage("window.CreoShell?.showView('results')"); });
+    note.show();
+    if (isMac) app.dock?.bounce(); else mainWindow.flashFrame(true);
+  });
+}
+
+const runInPage = js => mainWindow?.webContents.executeJavaScript(js, true).catch(() => {});
+function focusWindow() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+/** Progress on the taskbar or Dock icon. While an export runs, the computer stays awake and the hidden window
+    keeps its timers at full speed. */
+let awake = null;
+function setWork(work) {
+  if (!mainWindow) return;
+  working = !!work;
+  mainWindow.setProgressBar(work ? Math.min(1, Math.max(.01, Number(work.progress) || 0)) : -1);
+  mainWindow.webContents.setBackgroundThrottling(!working);
+  if (working && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
+  if (!working && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
+}
+/** Closing the window in the middle of an export would throw the work away without a word. */
+function askToLeave() {
+  const choice = dialog.showMessageBoxSync(mainWindow, {
+    type: 'question', buttons: ['Продолжить экспорт', 'Остановить и выйти'], defaultId: 0, cancelId: 0, noLink: true,
+    message: 'Экспорт ещё идёт', detail: 'Готовые файлы сохранятся, остальные придётся запустить заново.'
+  });
+  if (choice === 1) { mayLeave = true; app.quit(); }
+}
+
+/** Videos dropped on the app icon or opened with «Открыть с помощью». */
+const filesFrom = argv => argv.slice(1).filter(arg => path.isAbsolute(arg) && MEDIA.test(arg) && fs.existsSync(arg));
+function openFiles(files) {
+  openedFiles.push(...files);
+  if (!uiReady || !openedFiles.length) return;
+  runInPage('window.CreoShell?.addPaths?.(' + JSON.stringify(openedFiles) + ')');
+  openedFiles = [];
 }
 
 function createWindow() {
@@ -390,7 +455,10 @@ function createWindow() {
   for (const ev of ['resize', 'move']) {
     let t; mainWindow.on(ev, () => { clearTimeout(t); t = setTimeout(saveWindowState, 400); });
   }
-  mainWindow.on('close', saveWindowState);
+  mainWindow.on('close', event => {
+    saveWindowState();
+    if (working && !mayLeave && !quitting && !SELFTEST_DIR) { event.preventDefault(); askToLeave(); }
+  });
   mainWindow.once('ready-to-show', () => { if (!SELFTEST_DIR || process.env.CREOMAKER_SELFTEST_SHOW !== '0') mainWindow.show(); });
   mainWindow.on('closed', () => { mainWindow = null; });
 
@@ -412,7 +480,7 @@ function createWindow() {
     const level = event.level ?? '';
     if (level === 'error' || level === 3) log('[renderer:error]', event.message);
   });
-  splashDone = mainWindow.loadFile(path.join(__dirname, 'splash.html')).catch(error => log('Splash:', error.message));
+  splashDone = mainWindow.loadFile(path.join(__dirname, 'splash.html'), { hash: chromeTheme }).catch(error => log('Splash:', error.message));
 }
 
 /** Replaces the splash with the UI. Electron reports a page that was still loading (ERR_ABORTED, -3) to the next
@@ -474,6 +542,8 @@ async function boot() {
     log('Server ready', origin, 'version', h.version);
     await openUI();
     if (quitting || !mainWindow) return; // closed while starting
+    uiReady = true;
+    openFiles([]);
     if (SELFTEST_DIR) require('./selftest.cjs').run({ app, win: mainWindow, outDir: SELFTEST_DIR, origin, tools: toolPaths(), codeDir, log, logLines, stopServer: () => { quitting = true; try { server?.kill(); } catch {} } });
   } catch (error) {
     if (quitting) return; // closed while starting: not an error
@@ -491,17 +561,22 @@ async function boot() {
 if (!SELFTEST_DIR && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-  });
+  openedFiles = filesFrom(process.argv);
+  app.on('second-instance', (_event, argv) => { focusWindow(); openFiles(filesFrom(argv)); });
+  app.on('open-file', (event, file) => { event.preventDefault(); openFiles([file].filter(f => MEDIA.test(f))); });
   app.whenReady().then(boot);
   app.on('activate', () => { if (mainWindow) mainWindow.show(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => {
+  app.on('before-quit', event => {
+    if (working && !mayLeave && !SELFTEST_DIR) { event.preventDefault(); askToLeave(); return; }
+    if (quitting || !server) { quitting = true; return; }
+    // The server stops FFmpeg first; a server that does not answer is closed anyway.
+    event.preventDefault();
     quitting = true;
-    if (server) { try { server.kill(); } catch {} }
+    let left = false;
+    const leave = () => { if (left) return; left = true; clearTimeout(timer); try { server?.kill(); } catch {} server = null; app.quit(); };
+    const timer = setTimeout(leave, 1500);
+    server.once('exit', leave);
+    try { server.postMessage('shutdown'); } catch { leave(); }
   });
 }

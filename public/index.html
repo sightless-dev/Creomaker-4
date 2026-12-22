@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>CreoMaker</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ff6a6f'/%3E%3Cstop offset='100%25' stop-color='%23d92f44'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M21.5 11.2a7 7 0 1 0 0 9.6' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/creo.css"><link rel="stylesheet" href="/studio.css">
-<script defer src="/ui-icons.js"></script><script defer src="/creo-profiles.js"></script><script defer src="/media-metadata.js"></script><script defer src="/countries.js"></script><script defer src="/standalone.js"></script><script defer src="/creo.js"></script><script defer src="/shell.js"></script>
+<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/creo.css"><link rel="stylesheet" href="/studio.css"><link rel="stylesheet" href="/stage.css">
+<script defer src="/ui-icons.js"></script><script defer src="/creo-profiles.js"></script><script defer src="/creo-timeline.js"></script><script defer src="/media-metadata.js"></script><script defer src="/countries.js"></script><script defer src="/standalone.js"></script><script defer src="/stage-canvas.js"></script><script defer src="/stage-player.js"></script><script defer src="/timeline-view.js"></script><script defer src="/text-layer.js"></script><script defer src="/editor.js"></script><script defer src="/creo.js"></script><script defer src="/shell.js"></script>
 </head><body>
 <div class="app" id="app" data-view="edit">
 <header class="titlebar standalone-bar" id="titlebar">
@@ -19,6 +19,7 @@
  </div>
  <div class="tb-right">
   <button type="button" id="cm-undo" class="tb-icon" aria-label="Отменить последнее изменение" data-tooltip="Отменить · Ctrl+Z" disabled><span data-icon="undo"></span></button>
+  <button type="button" id="cm-redo" class="tb-icon" aria-label="Вернуть отменённое" data-tooltip="Вернуть · Ctrl+Shift+Z" disabled><span data-icon="redo"></span></button>
   <button type="button" id="cm-update-btn" class="tb-icon cm-update-btn" aria-label="Проверить обновления" title="Проверить обновления"><span data-icon="cloud"></span><span id="cm-update-label" class="sr-only">Проверить обновления</span></button>
   <button type="button" id="theme-toggle" class="tb-icon" aria-label="Светлая или тёмная тема" title="Светлая / тёмная тема"><span data-icon="moon"></span></button>
  </div>
@@ -63,6 +64,9 @@
    <div class="panel-heading">
     <h2 id="cm-editor-title" class="sr-only">Просмотр</h2>
     <span id="cm-selected-name" class="cm-selected-name"></span>
+    <span class="ph-spacer"></span>
+    <div id="ed-formats" class="seg seg-sm" role="group" aria-label="Формат в просмотре" hidden></div>
+    <button type="button" id="ed-split" class="icon-button" aria-pressed="false" aria-label="Исходник рядом с результатом" title="До / после: исходник рядом с результатом"><span data-icon="compare"></span></button>
     <button type="button" id="cm-preview-toggle" class="icon-button" aria-controls="cm-stage" aria-expanded="false" aria-label="Показать предпросмотр"><span data-icon="chevron"></span></button>
    </div>
    <div id="cm-preview-empty" class="cm-preview-empty">
@@ -71,55 +75,94 @@
     <button type="button" id="cm-empty-pick" class="button primary"><span data-icon="plus"></span>Выбрать файлы</button>
    </div>
    <div id="cm-stage" hidden>
-    <div class="cm-stage-area">
-     <div class="cm-preview-caption glass-bar">
-      <div class="seg seg-sm cm-view-switch" role="group" aria-label="Вид">
-       <button type="button" data-cm-view="split" aria-pressed="false">До / после</button>
-       <button type="button" data-cm-view="result" aria-pressed="true">После</button>
+    <div id="ed-stage" class="ed-stage" data-mode="clean" data-tool="frame">
+     <div class="ed-pane ed-before"><div id="ed-before-fit" class="ed-fit"><canvas id="ed-source" aria-label="Исходный кадр"></canvas><div id="ed-crop" class="ed-crop" hidden></div></div><span class="ed-caption">До</span></div>
+     <div class="ed-pane ed-after">
+      <div id="ed-frame" class="ed-fit ed-frame">
+       <canvas id="ed-canvas" aria-label="Кадр результата"></canvas>
+       <img id="ed-still" alt="Пример варианта" draggable="false" hidden>
+       <div id="ed-safe-zone" class="ed-safe-zone" aria-hidden="true" hidden></div>
+       <span id="ed-guide-x" class="ed-guide is-x" hidden></span><span id="ed-guide-y" class="ed-guide is-y" hidden></span>
+       <div id="ed-overlay" class="ed-overlay"></div>
       </div>
-      <label class="cm-inline" title="Формат кадра в предпросмотре"><span class="sr-only">Формат предпросмотра</span><select id="cm-preview-format"><option value="">Авто</option><option>9:16</option><option>16:9</option><option>1:1</option><option>4:5</option><option>4:3</option></select></label>
-      <span class="ph-spacer"></span>
-      <button type="button" id="cm-play-mix" class="button small quiet cm-play-mix-btn" title="Послушать с фоновой музыкой, как в экспорте · P"><span data-icon="music"></span>С музыкой</button>
-      <button type="button" id="cm-refresh-preview" class="icon-button" aria-label="Обновить кадр" title="Обновить кадр"><span data-icon="refresh"></span></button>
+      <span class="ed-caption">После</span>
      </div>
-     <div id="cm-compare" class="cm-compare" data-view="result">
-      <figure class="cm-pane cm-pane-source"><div class="cm-source-stage"><div id="cm-source-wrap" class="cm-source-wrap"><img id="cm-source-frame" alt="Исходный кадр" draggable="false"><div id="cm-crop-guide" class="cm-crop-guide" hidden></div></div></div><figcaption id="cm-source-caption">До</figcaption></figure>
-      <figure class="cm-pane cm-pane-result"><div class="cm-preview-canvas"><div id="cm-frame-wrap"><img id="cm-frame" alt="Кадр с обработкой" draggable="false"><video id="cm-stage-video" class="cm-stage-video" playsinline preload="none" hidden></video><div id="cm-zones"></div><div id="cm-drawing" hidden></div></div></div><figcaption><span id="cm-result-caption">После</span><span id="cm-preview-status" role="status"></span></figcaption></figure>
-     </div>
+     <p id="ed-note" class="ed-note" role="status" hidden></p>
     </div>
     <p id="cm-image-note" class="cm-note" hidden></p>
-    <div class="cm-scrub" id="cm-scrub">
-     <div class="cm-transport">
-      <button type="button" id="cm-play" class="icon-button cm-play-btn" aria-label="Воспроизвести" aria-keyshortcuts="Space" title="Воспроизвести · Пробел"><span data-icon="play"></span></button>
-      <button type="button" id="cm-frame-prev" class="icon-button" aria-label="Кадр назад" data-tooltip="Кадр назад · ,"><span data-icon="frame-prev"></span></button>
-      <button type="button" id="cm-frame-next" class="icon-button" aria-label="Кадр вперёд" data-tooltip="Кадр вперёд · ."><span data-icon="frame-next"></span></button>
-      <div class="cm-timeline-wrap"><img id="cm-timeline" alt="" hidden><div id="cm-trim-range" class="cm-trim-range"><span class="cm-trim-handle is-in" data-trim="start" role="slider" tabindex="0" aria-label="Начало фрагмента" aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End" title="Начало фрагмента"></span><span class="cm-trim-handle is-out" data-trim="end" role="slider" tabindex="0" aria-label="Конец фрагмента" aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End" title="Конец фрагмента"></span></div><div id="cm-playhead" class="cm-playhead" aria-hidden="true"></div><input id="cm-seek" class="cm-seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Позиция предпросмотра" aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End"></div>
-      <output id="cm-position" for="cm-seek">0 с</output>
+    <div id="ed-bar" class="ed-bar">
+     <div id="ed-tools" class="seg seg-sm" role="group" aria-label="Инструмент">
+      <button type="button" data-ed-tool="frame" aria-pressed="true" title="Кадр: тяните картинку, колесо меняет масштаб"><span data-icon="crop"></span><span class="ed-tool-name">Кадр</span><span class="ed-count" hidden></span></button>
+      <button type="button" data-ed-tool="blur" aria-pressed="false" title="Размытие: обведите область на кадре"><span data-icon="focus"></span><span class="ed-tool-name">Размытие</span><span class="ed-count" hidden></span></button>
+      <button type="button" data-ed-tool="text" aria-pressed="false" title="Текст поверх видео"><span data-icon="type"></span><span class="ed-tool-name">Текст</span><span class="ed-count" hidden></span></button>
      </div>
-     <div id="cm-quick-montage" class="cm-quick-montage">
-      <button type="button" id="cm-quick-in" class="chip-button" title="Начало фрагмента в текущей точке · I"><span data-icon="scissors"></span>Начало<kbd>I</kbd></button>
-      <button type="button" id="cm-quick-out" class="chip-button" title="Конец фрагмента в текущей точке · O"><span data-icon="scissors"></span>Конец<kbd>O</kbd></button>
-      <button type="button" id="cm-quick-clear-zones" class="chip-button" hidden><span data-icon="clear"></span>Убрать размытие</button>
-      <span id="cm-trim-info" class="cm-trim-info" hidden></span>
-      <span class="cm-quick-tip"><span data-icon="focus"></span>Обведите область — размытие</span>
-      <details id="cm-edit-controls" class="cm-popover cm-edit-options">
-       <summary class="chip-button" title="Точные значения и монтаж на пакет"><span data-icon="sliders"></span><span class="sr-only">Точные значения</span></summary>
+     <div class="ed-group" data-ed-group="frame">
+      <label class="ed-slider" title="Масштаб кадра"><span data-icon="zoom"></span><input id="ed-zoom" type="range" min="100" max="400" step="1" value="100" aria-label="Масштаб кадра"><output id="ed-zoom-value">100 %</output></label>
+      <button type="button" id="ed-frame-reset" class="icon-button small" aria-label="Кадр по центру" title="Кадр по центру · двойной щелчок" disabled><span data-icon="restore"></span></button>
+      <button type="button" id="ed-safe" class="icon-button small" aria-pressed="false" aria-label="Показать, что закрывает интерфейс TikTok" title="Показать, что закрывает интерфейс TikTok"><span data-icon="safe"></span></button>
+     </div>
+     <div class="ed-group" data-ed-group="blur" hidden>
+      <span id="ed-blur-tip" class="hint">Обведите на кадре то, что нужно скрыть</span>
+      <div id="ed-blur-options" class="ed-group" hidden>
+       <label class="ed-slider" title="Сила размытия"><span data-icon="drop"></span><input id="ed-strength" type="range" min="4" max="40" step="1" value="18" aria-label="Сила размытия"><output id="ed-strength-value">18</output></label>
+       <button type="button" id="ed-blur-clear" class="button small quiet">Убрать всё</button>
+      </div>
+     </div>
+     <div class="ed-group ed-text-group" data-ed-group="text" hidden>
+      <div id="ed-text-options" class="ed-group ed-text-group" hidden>
+       <span class="ed-text-field"><textarea id="ed-text" rows="1" maxlength="300" placeholder="Текст" aria-label="Текст надписи" spellcheck="false"></textarea></span>
+       <div id="ed-text-styles" class="seg seg-sm ed-styles" role="group" aria-label="Стиль надписи"></div>
+       <div id="ed-text-colors" class="ed-colors" role="group" aria-label="Цвет надписи"></div>
+       <label class="ed-slider ed-size" title="Размер надписи"><span data-icon="type"></span><input id="ed-text-size" type="range" min="30" max="300" step="1" value="85" aria-label="Размер надписи"></label>
+       <button type="button" id="ed-text-delete" class="icon-button small" aria-label="Удалить надпись" title="Удалить надпись · Delete"><span data-icon="trash"></span></button>
+      </div>
+      <button type="button" id="ed-text-add" class="icon-button small" aria-label="Добавить надпись" title="Добавить надпись"><span data-icon="plus"></span></button>
+     </div>
+    </div>
+    <div id="ed-transport" class="ed-transport">
+     <div class="ed-side">
+      <button type="button" id="ed-split-piece" class="icon-button" aria-label="Разрезать" title="Разрезать по указателю · S" data-cut><span data-icon="split"></span></button>
+      <button type="button" id="ed-delete" class="icon-button" aria-label="Удалить фрагмент" title="Удалить выбранное · Delete" data-cut><span data-icon="trash"></span></button>
+      <details id="ed-speed" name="ed-popover" class="cm-popover is-left" data-cut>
+       <summary class="chip-button" title="Скорость фрагмента"><span data-icon="gauge"></span><span id="ed-speed-label">1×</span></summary>
        <div class="cm-popover-body">
-        <div class="cm-trim-row"><label>Начало, с<input id="cm-start" type="number" min="0" step="0.01" value="0"></label><label>Конец, с<input id="cm-end" type="number" min="0.05" step="0.01" value="1"></label><span id="cm-trim-length" class="hint"></span></div>
-        <div class="cm-zone-row"><label>Сила размытия<input id="cm-strength" type="number" min="4" max="40" value="18"></label><span id="cm-zone-count" class="hint">0 зон</span></div>
-        <div class="cm-edit-actions"><button type="button" id="cm-reset-edit" class="button small quiet"><span data-icon="restore"></span>Сбросить</button><button type="button" id="cm-copy-edit" class="button small" aria-expanded="false" aria-controls="cm-copy-panel"><span data-icon="copy"></span>На весь пакет…</button></div>
+        <strong>Скорость</strong>
+        <div class="seg seg-sm seg-fill" role="group" aria-label="Скорость фрагмента"><button type="button" data-ed-speed="0.5">0,5×</button><button type="button" data-ed-speed="0.75">0,75×</button><button type="button" data-ed-speed="1">1×</button><button type="button" data-ed-speed="1.25">1,25×</button><button type="button" data-ed-speed="1.5">1,5×</button><button type="button" data-ed-speed="2">2×</button><button type="button" data-ed-speed="3">3×</button></div>
+        <label class="cm-setting-row"><span class="cm-setting-label"><span>Своя скорость</span></span><input id="ed-speed-value" type="number" min="0.25" max="4" step="0.05" value="1" title="От 0,25 до 4"></label>
+       </div>
+      </details>
+     </div>
+     <div class="ed-main">
+      <button type="button" id="cm-frame-prev" class="icon-button" aria-label="Кадр назад" title="Кадр назад · ←"><span data-icon="frame-prev"></span></button>
+      <button type="button" id="cm-play" class="icon-button cm-play-btn" aria-label="Воспроизвести" aria-keyshortcuts="Space" title="Воспроизвести · Пробел"><span data-icon="play"></span></button>
+      <button type="button" id="cm-frame-next" class="icon-button" aria-label="Кадр вперёд" title="Кадр вперёд · →"><span data-icon="frame-next"></span></button>
+      <output id="cm-position">0:00,0 / 0:00,0</output>
+     </div>
+     <div class="ed-side is-right">
+      <details id="ed-mixer" name="ed-popover" class="cm-popover">
+       <summary class="chip-button" title="Звук и музыка · P"><span data-icon="volume"></span><span class="ed-wide">Звук</span></summary>
+       <div class="cm-popover-body"><strong>Громкость</strong><div id="cm-mix-panel" class="cm-mix-panel"></div></div>
+      </details>
+      <details id="cm-edit-controls" name="ed-popover" class="cm-popover cm-edit-options" data-cut>
+       <summary class="chip-button" title="Точные значения и монтаж на весь пакет"><span data-icon="sliders"></span><span class="sr-only">Точные значения</span></summary>
+       <div class="cm-popover-body">
+        <strong>Фрагмент исходника</strong>
+        <div class="cm-trim-row"><label>Начало, с<input id="cm-start" type="number" min="0" step="0.01" value="0"></label><label>Конец, с<input id="cm-end" type="number" min="0" step="0.01" value="1"></label><span id="cm-trim-length" class="hint"></span></div>
+        <div class="button-row"><button type="button" id="cm-start-here" class="button small" title="Отрезать всё до указателя">Начать здесь<kbd>I</kbd></button><button type="button" id="cm-end-here" class="button small" title="Отрезать всё после указателя">Закончить здесь<kbd>O</kbd></button></div>
+        <div class="cm-edit-actions"><button type="button" id="cm-copy-edit" class="button small" aria-expanded="false" aria-controls="cm-copy-panel"><span data-icon="copy"></span>На весь пакет…</button><button type="button" id="cm-reset-edit" class="button small quiet"><span data-icon="restore"></span>Сбросить монтаж</button></div>
         <div id="cm-copy-panel" class="cm-copy-panel" role="group" aria-labelledby="cm-copy-title" hidden>
          <strong id="cm-copy-title">Скопировать на отмеченные видео</strong>
-         <label class="checkbox-label"><input id="cm-copy-trim" type="checkbox" checked> Обрезку</label>
-         <label class="checkbox-label"><input id="cm-copy-zones" type="checkbox" checked> Зоны размытия</label>
+         <div class="cm-copy-parts"><label class="checkbox-label"><input id="cm-copy-trim" type="checkbox" checked> Нарезку</label><label class="checkbox-label"><input id="cm-copy-frame" type="checkbox" checked> Кадр</label><label class="checkbox-label"><input id="cm-copy-zones" type="checkbox" checked> Размытие</label><label class="checkbox-label"><input id="cm-copy-texts" type="checkbox" checked> Текст</label></div>
          <p id="cm-copy-targets" class="hint"></p>
          <div class="button-row"><button type="button" id="cm-copy-apply" class="button small primary">Применить</button><button type="button" id="cm-copy-cancel" class="button small quiet">Отмена</button></div>
         </div>
        </div>
       </details>
+      <label class="ed-slider ed-tl-zoom" title="Масштаб ленты · Ctrl + колесо"><span data-icon="zoom"></span><input id="ed-tl-zoom" type="range" min="0" max="100" step="1" value="0" aria-label="Масштаб ленты"></label>
      </div>
-     <p id="cm-mode-note" class="cm-note cm-mode-note" hidden></p>
     </div>
+    <div id="ed-timeline"></div>
+    <p id="cm-mode-note" class="cm-note cm-mode-note" hidden></p>
    </div>
   </section>
 
@@ -160,12 +203,18 @@
     <div id="cm-clean-settings" class="cm-section">
      <h3>Формат</h3>
      <div id="cm-formats" class="cm-formats" role="group" aria-label="Выходные форматы"></div>
+     <div id="cm-resolution" class="seg seg-sm seg-fill cm-resolution" role="radiogroup" aria-label="Разрешение результата">
+      <button type="button" data-resolution="720" role="radio" aria-checked="false" title="Короткая сторона 720 px: файлы меньше, экспорт быстрее">720p</button>
+      <button type="button" data-resolution="1080" role="radio" aria-checked="true" title="Короткая сторона 1080 px: стандарт для соцсетей">1080p</button>
+      <button type="button" data-resolution="2160" role="radio" aria-checked="false" title="Короткая сторона 2160 px: только для исходников 4K">4K</button>
+     </div>
     </div>
     <div class="cm-scale-box cm-section" id="cm-scale-box">
      <h3>Кадр</h3>
      <div class="seg cm-scale-group" role="radiogroup" aria-label="Заполнение кадра">
       <button type="button" class="cm-scale-btn active" data-scale="crop" role="radio" aria-checked="true" title="Обрезать края под формат"><svg class="cm-scale-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2.5" opacity=".45"/><rect x="7" y="2.5" width="10" height="19" rx="3" stroke="currentColor" stroke-width="1.7" fill="currentColor" fill-opacity=".18"/></svg><span>Обрезать</span></button>
       <button type="button" class="cm-scale-btn" data-scale="letterbox" role="radio" aria-checked="false" title="Вписать целиком с полями"><svg class="cm-scale-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" stroke="currentColor" stroke-width="1.7"/><path d="M3.8 6.5h16.4M3.8 17.5h16.4" stroke="currentColor" stroke-width="1.5" opacity=".5"/><rect x="6.5" y="8.5" width="11" height="7" rx="1.8" fill="currentColor" fill-opacity=".25"/></svg><span>Поля</span></button>
+      <button type="button" class="cm-scale-btn" data-scale="blur" role="radio" aria-checked="false" title="Вписать целиком, вокруг размытая копия видео"><svg class="cm-scale-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" stroke="currentColor" stroke-width="1.7" fill="currentColor" fill-opacity=".28"/><rect x="5.6" y="8.2" width="12.8" height="7.6" rx="2" stroke="currentColor" stroke-width="1.5" fill="currentColor" fill-opacity=".3"/></svg><span>Фон</span></button>
       <button type="button" class="cm-scale-btn" data-scale="stretch" role="radio" aria-checked="false" title="Растянуть под пропорции кадра"><svg class="cm-scale-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4" stroke="currentColor" stroke-width="1.7" fill="currentColor" fill-opacity=".12"/><path d="M7.5 12h9M7.5 12l2.2-2.2M7.5 12l2.2 2.2M16.5 12l-2.2-2.2M16.5 12l-2.2 2.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Растянуть</span></button>
      </div>
      <input type="hidden" id="cm-scale" value="crop">
@@ -218,13 +267,6 @@
       <span class="cm-setting-label"><span>Хвосты без музыки</span></span>
       <input id="cm-tail-no-music" type="checkbox" role="switch">
      </label>
-     <div class="cm-sub cm-video-volume-control" id="cm-video-volume-control">
-      <div class="cm-sub-head"><label for="cm-video-volume-slider"><span data-icon="volume"></span>Звук видео</label><strong id="cm-video-volume-val">100 %</strong></div>
-      <div class="cm-video-volume-inputs">
-       <input id="cm-video-volume-slider" type="range" min="0" max="200" step="1" value="100" aria-label="Громкость звука видео">
-       <label class="cm-volume" hidden><input id="cm-video-volume" type="number" min="0" max="200" step="1" value="100" aria-label="Громкость звука видео, %">%</label>
-      </div>
-     </div>
     </div>
 
     <section class="cm-presets cm-section" id="cm-preset-options" aria-labelledby="cm-presets-title" hidden>
@@ -287,10 +329,14 @@
     </div>
    </div>
    <div class="cm-layers-grid">
-    <details class="panel cm-lib-card" open><summary><span class="cm-lib-title"><span data-icon="tail"></span>Хвосты</span><span id="cm-tails-count" class="pill">0</span></summary><div class="cm-list-tools"><button type="button" id="cm-add-tails" class="chip-button"><span data-icon="plus"></span>Добавить</button><button type="button" class="icon-button small" data-library-folder="tails" aria-label="Открыть папку" title="Открыть папку"><span data-icon="folder"></span></button><span class="ph-spacer"></span><button type="button" data-library-all="tails" class="cm-text-button">Все</button><button type="button" data-library-none="tails" class="cm-text-button">Снять</button></div><div id="cm-tails-list" class="cm-tracks" title="Идут подряд по кругу. Стрелки меняют порядок."></div></details>
-    <details class="panel cm-lib-card" open><summary><span class="cm-lib-title"><span data-icon="intro"></span>Вставки в начале</span><span id="cm-intros-count" class="pill">0</span></summary><div class="cm-list-tools"><button type="button" id="cm-add-intros" class="chip-button"><span data-icon="plus"></span>Добавить</button><button type="button" class="icon-button small" data-library-folder="intros" aria-label="Открыть папку" title="Открыть папку"><span data-icon="folder"></span></button><span class="ph-spacer"></span><button type="button" data-library-all="intros" class="cm-text-button">Все</button><button type="button" data-library-none="intros" class="cm-text-button">Снять</button></div><div id="cm-intros-list" class="cm-tracks"></div></details>
-    <details class="panel cm-lib-card" open><summary><span class="cm-lib-title"><span data-icon="music"></span>Музыка ролика</span><span id="cm-music-count" class="pill">0</span></summary><div class="cm-list-tools"><button type="button" id="cm-add-music" class="chip-button"><span data-icon="plus"></span>Добавить</button><button type="button" class="icon-button small" data-library-folder="music" aria-label="Открыть папку" title="Открыть папку"><span data-icon="folder"></span></button><span class="ph-spacer"></span><button type="button" data-library-all="music" class="cm-text-button">Все</button><button type="button" data-library-none="music" class="cm-text-button">Снять</button></div><div id="cm-music-list" class="cm-tracks"></div></details>
-    <details class="panel cm-lib-card" open><summary><span class="cm-lib-title"><span data-icon="waveform"></span>Музыка хвостов</span><span id="cm-tailMusic-count" class="pill">0</span></summary><div class="cm-list-tools"><button type="button" id="cm-add-tailMusic" class="chip-button"><span data-icon="plus"></span>Добавить</button><button type="button" class="icon-button small" data-library-folder="tailMusic" aria-label="Открыть папку" title="Открыть папку"><span data-icon="folder"></span></button><span class="ph-spacer"></span><button type="button" data-library-all="tailMusic" class="cm-text-button">Все</button><button type="button" data-library-none="tailMusic" class="cm-text-button">Снять</button></div><div id="cm-tailMusic-list" class="cm-tracks"></div></details>
+    <div class="cm-lib-column">
+     <details class="panel cm-lib-card" open><summary><span class="cm-lib-title"><span data-icon="tail"></span>Хвосты</span><span id="cm-tails-count" class="pill">0</span></summary><div class="cm-list-tools"><button type="button" id="cm-add-tails" class="chip-button"><span data-icon="plus"></span>Добавить</button><button type="button" class="icon-button small" data-library-folder="tails" aria-label="Открыть папку" title="Открыть папку"><span data-icon="folder"></span></button><span class="ph-spacer"></span><button type="button" data-library-all="tails" class="cm-text-button">Все</button><button type="button" data-library-none="tails" class="cm-text-button">Снять</button></div><div id="cm-tails-list" class="cm-tracks cm-tiles" title="Идут подряд по кругу. Стрелки меняют порядок."></div></details>
+     <details class="panel cm-lib-card" open><summary><span class="cm-lib-title"><span data-icon="intro"></span>Вставки в начале</span><span id="cm-intros-count" class="pill">0</span></summary><div class="cm-list-tools"><button type="button" id="cm-add-intros" class="chip-button"><span data-icon="plus"></span>Добавить</button><button type="button" class="icon-button small" data-library-folder="intros" aria-label="Открыть папку" title="Открыть папку"><span data-icon="folder"></span></button><span class="ph-spacer"></span><button type="button" data-library-all="intros" class="cm-text-button">Все</button><button type="button" data-library-none="intros" class="cm-text-button">Снять</button></div><div id="cm-intros-list" class="cm-tracks cm-tiles"></div></details>
+    </div>
+    <div class="cm-lib-column">
+     <details class="panel cm-lib-card" open><summary><span class="cm-lib-title"><span data-icon="music"></span>Музыка ролика</span><span id="cm-music-count" class="pill">0</span></summary><div class="cm-list-tools"><button type="button" id="cm-add-music" class="chip-button"><span data-icon="plus"></span>Добавить</button><button type="button" class="icon-button small" data-library-folder="music" aria-label="Открыть папку" title="Открыть папку"><span data-icon="folder"></span></button><span class="ph-spacer"></span><button type="button" data-library-all="music" class="cm-text-button">Все</button><button type="button" data-library-none="music" class="cm-text-button">Снять</button></div><div id="cm-music-list" class="cm-tracks"></div></details>
+     <details class="panel cm-lib-card" open><summary><span class="cm-lib-title"><span data-icon="waveform"></span>Музыка хвостов</span><span id="cm-tailMusic-count" class="pill">0</span></summary><div class="cm-list-tools"><button type="button" id="cm-add-tailMusic" class="chip-button"><span data-icon="plus"></span>Добавить</button><button type="button" class="icon-button small" data-library-folder="tailMusic" aria-label="Открыть папку" title="Открыть папку"><span data-icon="folder"></span></button><span class="ph-spacer"></span><button type="button" data-library-all="tailMusic" class="cm-text-button">Все</button><button type="button" data-library-none="tailMusic" class="cm-text-button">Снять</button></div><div id="cm-tailMusic-list" class="cm-tracks"></div></details>
+    </div>
    </div>
   </div>
  </div>
@@ -300,11 +346,13 @@
   <header class="view-header cm-output-bar" id="cm-output-bar">
    <h2>Экспорт</h2>
    <div class="cm-output-info">
-    <span class="cm-output-label">Сохраняется в</span>
+    <div id="cm-output-mode" class="seg seg-sm" role="radiogroup" aria-label="Куда сохранять готовые видео" hidden>
+     <button type="button" data-output-mode="beside" role="radio" aria-checked="false">Рядом с исходником</button>
+     <button type="button" data-output-mode="folder" role="radio" aria-checked="false" title="Все готовые видео в одной папке">В папку</button>
+    </div>
     <button type="button" id="cm-open-root-btn" class="cm-path-chip" title="Открыть папку"><span data-icon="folder"></span><span class="cm-output-path-text" id="cm-output-dir-text"></span></button>
     <button type="button" id="cm-change-dir-btn" class="cm-text-button">Изменить</button>
     <button type="button" id="cm-reset-dir-btn" class="cm-text-button" hidden>По умолчанию</button>
-    <label class="cm-beside-toggle" hidden title="Подпапка CreoMaker рядом с каждым исходником"><input type="checkbox" id="cm-beside-source" role="switch">Рядом с исходником</label>
    </div>
    <span class="ph-spacer"></span>
    <span id="cm-queue-count" class="pill" hidden></span>

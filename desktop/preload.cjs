@@ -11,5 +11,9 @@ contextBridge.exposeInMainWorld('creoDesktop', {
   revealPath: targetPath => ipcRenderer.invoke('shell:reveal-path', targetPath),
   setTheme: theme => ipcRenderer.invoke('window:set-theme', theme),
   showMenu: pos => ipcRenderer.invoke('window:show-menu', pos),
-  toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize')
+  toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
+  // Export state for the taskbar: { progress: 0–1 } while something runs, null when idle.
+  setWork: work => ipcRenderer.invoke('window:set-work', work),
+  // System notification, shown only when the window is in the background.
+  notify: message => ipcRenderer.invoke('window:notify', message)
 });

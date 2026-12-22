@@ -104,7 +104,7 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
     await layout('tiktok dark');
 
     await js("document.querySelector('[data-cm-mode=\"clean\"]')?.click()");
-    await js("(() => { const l = document.getElementById('cm-library'); if (l) { l.open = true; document.querySelectorAll('.cm-layers-grid > details').forEach(d => d.open = true); l.scrollIntoView({ block: 'start' }); } })()");
+    await js("(() => { const l = document.getElementById('cm-library'); if (l) { l.open = true; document.querySelectorAll('.cm-lib-card').forEach(d => d.open = true); l.scrollIntoView({ block: 'start' }); } })()");
     await shot('04-library');
 
     // 4. Tail video preview opens a visible dialog and closes again.
@@ -184,23 +184,51 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
       const songIn = await waitFor("[...document.querySelectorAll('#cm-music-list .cm-track-name')].some(n => /selftest-music/.test(n.textContent))");
       check('Upload through the UI (video + music)', clipIn && songIn, JSON.stringify({ clipIn, songIn }));
       await js("(() => { const m = document.getElementById('cm-music-mix'); if (m && !m.checked) m.click(); [...document.querySelectorAll('#cm-files .cm-file-select')].find(b => /selftest-clip/.test(b.textContent))?.click(); })()");
+      // The viewer: a sum over the canvas tells one picture from another.
+      const picture = "(() => { const c = document.getElementById('ed-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let sum = 0, light = 0; for (let i = 0; i < d.length; i += 4001) { sum = (sum * 31 + d[i]) | 0; light += d[i]; } return { sum, light }; })()";
+      const opened = Date.now();
+      const shown = await waitFor(`${picture}.light > 0`, 20);
+      check('Viewer shows the clip', shown, (Date.now() - opened) + ' ms');
+      const position = "(t => { const [m, s] = t.split(' / ')[0].split(':'); return m * 60 + parseFloat(s.replace(',', '.')); })(document.getElementById('cm-position').textContent)";
+      const seeks = [];
+      for (const part of [.2, .7, .4]) {
+        const before = (await js(picture)).sum, at = await js(`(() => { const r = document.querySelector('.tl-clip.is-main').getBoundingClientRect(), y = document.querySelector('.tl-ruler').getBoundingClientRect(); return { x: Math.round(r.left + r.width * ${part}), y: Math.round(y.top + 8) }; })()`), started = Date.now();
+        for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, ...at, ...(type !== 'mouseMove' && { button: 'left', clickCount: 1 }) });
+        while (Date.now() - started < 5000 && (await js(picture)).sum === before) await sleep(10);
+        seeks.push(Date.now() - started);
+      }
+      check('Viewer follows the timeline', seeks.every(ms => ms < 5000), seeks.join(', ') + ' ms');
+      const pieces = "document.querySelectorAll('.tl-clip.is-main').length";
+      await js("window.CreoShell.montage('cut')"); await sleep(200);
+      const cut = await js(pieces); await js('window.CreoShell.undo()'); await sleep(200);
+      const undone = await js(pieces); await js('window.CreoShell.redo()'); await sleep(200);
+      check('Cut, undo and redo', cut === 2 && undone === 1 && await js(pieces) === 2, JSON.stringify({ cut, undone }));
+
+      await js("window.__selftestAudio = []; { const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { if (this.tagName === 'AUDIO') window.__selftestAudio.push(this); return play.call(this); }; } document.querySelector('.tl-ruler').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); window.CreoShell.playMix()");
       await sleep(2500);
-      await js("window.__selftestAudio = []; { const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { if (this.tagName === 'AUDIO') window.__selftestAudio.push(this); return play.call(this); }; } window.CreoShell.playMix()");
-      await sleep(3500);
+      const frame = (await js(picture)).sum;
+      await sleep(400);
       const mixState = await js(`(() => {
-        const d = document.getElementById('cm-player-dialog'), v = document.getElementById('cm-player');
-        const a = (window.__selftestAudio || []).find(x => !x.paused);
-        return { open: d.open, rows: document.querySelectorAll('.cm-mix-row').length, vt: +v.currentTime.toFixed(2), vw: v.videoWidth, verr: v.error && v.error.code,
-          music: !!a, at: a ? +a.currentTime.toFixed(2) : null, focus: document.activeElement && document.activeElement.id };
+        const a = window.__selftestAudio.find(x => !x.paused);
+        return { mixer: document.getElementById('ed-mixer').open, rows: document.querySelectorAll('.cm-mix-row').length, at: ${position}, music: a ? +a.currentTime.toFixed(2) : null, moved: ${picture}.sum !== ${frame} };
       })()`);
-      check('Listen with video · player opens with the music mixer', mixState.open && mixState.rows >= 1, JSON.stringify(mixState));
-      check('Listen with video · video decodes and plays', mixState.vw > 0 && mixState.vt > 0.3 && !mixState.verr, JSON.stringify(mixState));
-      check('Listen with video · music plays in sync', mixState.music && Math.abs(mixState.at - mixState.vt) < 0.6, JSON.stringify(mixState));
+      check('Listen with video · the mixer opens next to the timeline', mixState.mixer && mixState.rows >= 2, JSON.stringify(mixState));
+      check('Listen with video · the clip plays', mixState.at > 0.3 && mixState.moved, JSON.stringify(mixState));
+      check('Listen with video · music plays in sync', mixState.music !== null && Math.abs(mixState.music - mixState.at) < 0.6, JSON.stringify(mixState));
       await shot('09-listen-with-video');
-      await js("document.getElementById('cm-player-close').click()");
-      await sleep(500);
-      const stopped = await js("!document.getElementById('cm-player-dialog').open && (window.__selftestAudio || []).every(a => a.paused)");
-      check('Listen with video · closing stops the music', stopped);
+      await js("window.CreoShell.showView('library')");
+      const stopped = await js("window.__selftestAudio.length > 0 && window.__selftestAudio.every(a => a.paused)");
+      check('Listen with video · leaving the screen stops the music', stopped);
+
+      // 5c. A real export of the cut clip with the bundled FFmpeg.
+      await js("window.CreoShell.showView('edit'); document.getElementById('ed-mixer').open = false; { const t = document.getElementById('cm-tailmix'); if (t.checked) t.click(); } document.querySelectorAll('#cm-files .cm-file > input:checked').forEach(c => { if (!/selftest-clip/.test(c.parentElement.textContent)) c.click(); })");
+      const exporting = Date.now();
+      await js("document.getElementById('cm-run').click()");
+      const exported = await waitFor("document.getElementById('cm-run-feedback').textContent.trim()", 120);
+      check('Export of a cut clip', exported && /^Готово/.test(await js("document.getElementById('cm-run-feedback').textContent")), await js("document.getElementById('cm-run-feedback').textContent + ' · ' + document.getElementById('cm-ffmpeg').textContent") + ' · ' + (Date.now() - exporting) + ' ms');
+      await js("window.CreoShell.showView('results')");
+      await shot('10-export');
+      await js("window.CreoShell.showView('edit')");
       fs.rmSync(tmp, { recursive: true, force: true });
     } catch (e) { check('Listen with video', false, String(e.message).slice(0, 300)); }
 

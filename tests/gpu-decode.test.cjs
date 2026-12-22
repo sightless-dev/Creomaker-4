@@ -1,16 +1,18 @@
-// GPU decoding paths: frames stay on the GPU only when nothing touches them, otherwise the CPU decodes.
+// Ways to feed a GPU encoder: frames stay on the GPU when nothing touches them; frames changed by CPU filters are
+// uploaded to a Radeon card explicitly, because AMF is twice as slow when it fetches them from memory itself.
 // Pure checks of the FFmpeg arguments plus the fallback order with a stubbed FFmpeg run.
 const test=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {Engine,decodeAttempts,withDecode}=require('../src/server/creo-engine.cjs');
 const root=path.resolve(__dirname,'..');
-const gpuFrames=['-hwaccel','d3d11va','-hwaccel_output_format','d3d11'];
+const gpuFrames=['-hwaccel','d3d11va','-hwaccel_output_format','d3d11'],toCard=['-init_hw_device','d3d11va=card','-filter_hw_device','card'];
 
 test('decode paths: Windows keeps AMF/NVENC frames on the GPU only without filters',()=>{
  assert.deepEqual(decodeAttempts({platform:'win32',encoder:'h264_amf',filtered:false}),[gpuFrames,[]]);
  assert.deepEqual(decodeAttempts({platform:'win32',encoder:'h264_nvenc',filtered:false}),[gpuFrames,[]]);
- // Filters run on the CPU: the CPU decodes instead of copying every frame back from the GPU.
- assert.deepEqual(decodeAttempts({platform:'win32',encoder:'h264_amf',filtered:true}),[[]]);
- assert.deepEqual(decodeAttempts({platform:'win32',encoder:'h264_amf'}),[[]],'filtered is the safe default');
+ // Filters run on the CPU: the CPU decodes, the finished frames are uploaded; without that as the last resort.
+ assert.deepEqual(decodeAttempts({platform:'win32',encoder:'h264_amf',filtered:true}),[toCard,[]]);
+ assert.deepEqual(decodeAttempts({platform:'win32',encoder:'h264_amf'}),[toCard,[]],'filtered is the safe default');
+ assert.deepEqual(decodeAttempts({platform:'win32',encoder:'h264_nvenc'}),[[]],'NVENC was not measured and stays as it was');
  assert.deepEqual(decodeAttempts({platform:'win32',encoder:'h264_qsv',filtered:false}),[[]]);
  assert.deepEqual(decodeAttempts({platform:'win32',encoder:'libx264',filtered:false}),[[]]);
  assert.deepEqual(decodeAttempts({platform:'darwin',encoder:'h264_videotoolbox'}),[['-hwaccel','videotoolbox'],[]],'macOS unchanged');
@@ -26,6 +28,32 @@ test('decode flags go before the first input; GPU frames skip the CPU pixel-form
  assert.deepEqual(args.length,14,'the original arguments are not changed');
 });
 
+test('explicit upload: added at the end of every video output, whatever the graph looks like',()=>{
+ const tail=['-c:v','h264_amf','-pix_fmt','yuv420p','out.mp4'],encoded=['-c:v','h264_amf','out.mp4'];
+ assert.deepEqual(withDecode(['-y','-i','in.mp4',...tail],toCard),['-y',...toCard,'-i','in.mp4','-vf','format=nv12,hwupload',...encoded]);
+ assert.deepEqual(withDecode(['-y','-i','in.mp4','-vf','scale=1080:1920',...tail],toCard),['-y',...toCard,'-i','in.mp4','-vf','scale=1080:1920,format=nv12,hwupload',...encoded]);
+ // Two formats from one decode; sound outputs are left alone.
+ assert.deepEqual(withDecode(['-y','-i','in.mp4','-filter_complex','[0:0]split[v0][v1]','-map','[v0]',...tail.slice(0,-1),'a.mp4','-map','[v1]',...tail],toCard),
+  ['-y',...toCard,'-i','in.mp4','-filter_complex','[0:0]split[v0][v1];[v0]format=nv12,hwupload[v0card];[v1]format=nv12,hwupload[v1card]','-map','[v0card]',...encoded.slice(0,-1),'a.mp4','-map','[v1card]',...encoded]);
+ assert.deepEqual(withDecode(['-y','-i','in.mp4','-filter_complex','[0:0]null[outv];[0:1]anull[outa]','-map','[outv]','-map','[outa]',...tail],toCard),
+  ['-y',...toCard,'-i','in.mp4','-filter_complex','[0:0]null[outv];[0:1]anull[outa];[outv]format=nv12,hwupload[outvcard]','-map','[outvcard]','-map','[outa]',...encoded]);
+});
+
+test('explicit upload: a card that refuses it is asked only once',async()=>{
+ const engine=new Engine(root);engine.platform='win32';
+ const args=['-y','-i','in.mp4','-vf','scale=720:1280','-c:v','h264_amf','-pix_fmt','yuv420p','out.mp4'];
+ let calls=[],refuse=a=>a.includes('-filter_hw_device');
+ engine.run=async(tool,a)=>{calls.push(a);if(refuse(a))throw Error('FFmpeg: Device creation failed');return '';};
+ await engine.runAccelerated(args,{});
+ assert.equal(calls.length,2);assert.deepEqual(calls[1],args);
+ calls=[];await engine.runAccelerated(args,{});
+ assert.deepEqual(calls,[args],'later encodes go straight to the way that works');
+ // A broken file fails both ways and says nothing about the card.
+ const other=new Engine(root);other.platform='win32';other.run=async(tool,a)=>{calls.push(a);throw Error('FFmpeg: Invalid data');};
+ await assert.rejects(other.runAccelerated(args,{}),/Invalid data/);
+ assert.deepEqual(other.decodeWays('h264_amf'),[toCard,[]]);
+});
+
 test('runAccelerated: GPU frames first, then plain CPU decoding with the pixel format restored',async()=>{
  const engine=new Engine(root);engine.platform='win32';
  const args=['-y','-i','in.mp4','-c:v','h264_amf','-b:v','12000k','-pix_fmt','yuv420p','out.mp4'];
@@ -38,7 +66,7 @@ test('runAccelerated: GPU frames first, then plain CPU decoding with the pixel f
  assert.equal(calls.length,2);assert.deepEqual(calls[1],args);assert.deepEqual(fallbacks,['h264_amf']);
  calls=[];fail=0;
  await engine.runAccelerated(args,{});
- assert.deepEqual(calls,[args],'with filters the CPU decodes, no GPU round trip');
+ assert.equal(calls.length,1);assert.deepEqual(calls[0],withDecode(args,toCard),'with filters the CPU decodes, no GPU round trip');
  calls=[];fail=5;
  await assert.rejects(engine.runAccelerated(args,{},()=>{},{filtered:false}),/Impossible/);
  assert.equal(calls.length,2,'the error of the last path is reported');

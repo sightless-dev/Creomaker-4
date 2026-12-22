@@ -1,10 +1,9 @@
 'use strict';
-/* Which video encoder is really the fastest on this computer.
+/* Which video encoder is really the fastest on this computer, and the fastest way to feed it.
 
-   A graphics card is not always faster: on a Ryzen 5 5600 with a Radeon RX 7900 XT the card needed 24 s for a job the
-   processor finished in 17 s, because every frame first travels to the card. So «Авто» measures the real work once
-   (decode a 1080×1920 clip, scale, encode, several encodes side by side) and remembers the result until FFmpeg changes
-   or a month has passed. */
+   A graphics card is not always faster: the frames first have to travel to it, and an old card can lose to a new
+   processor. So «Авто» measures the real work once (decode a 1080×1920 clip, scale, encode, several encodes side by
+   side) and remembers the result until FFmpeg changes or a month has passed. */
 const fs = require('node:fs/promises');
 const { statSync } = require('node:fs');
 const path = require('node:path');
@@ -57,7 +56,7 @@ async function measure(engine, encoders, { settings, slots }) {
         const args = frames => ['-threads', String(threads), '-i', clip, '-vf', 'crop=1058:1882,scale=1080:1920,format=yuv420p', '-frames:v', String(frames), ...video.slice(0, video.indexOf('-c:a')), '-bf', '0', '-an', '-f', 'null', '-'];
         const time = async frames => {
           const start = performance.now();
-          await Promise.all(Array.from({ length: parallel }, () => engine.run('ffmpeg', args(frames), { threads, signal: AbortSignal.timeout(30000) })));
+          await Promise.all(Array.from({ length: parallel }, () => engine.runAccelerated(args(frames), { threads, signal: AbortSignal.timeout(30000) })));
           return (performance.now() - start) / 1000;
         };
         const warm = await time(WARM_FRAMES), full = await time(CLIP_FRAMES), rate = parallel * (CLIP_FRAMES - WARM_FRAMES) / Math.max(.05, full - warm);
@@ -68,4 +67,43 @@ async function measure(engine, encoders, { settings, slots }) {
   } finally { await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
 }
 
-module.exports = { detect, measure, estimate, candidates };
+/** Ways to feed a GPU encoder, fastest first; the last one (no flags) is plain CPU decoding with frames in memory.
+    Measured on Windows with a Ryzen 5 5600 and a Radeon RX 7900 XT, 126 s of 1080×1920 H.264 to AMF:
+    - untouched frames (no filter, no rotation) stay on the card from decoder to encoder: 6,9 s instead of 13;
+    - frames changed by CPU filters are put into the card's memory by the filter graph (toCard): 8,3 s. Left in
+      ordinary memory, where the encoder fetches them itself, the same job takes 17,6 s; x264 ultrafast 11,9 s.
+    Decoding on the card and copying the frames back is the slowest way of all (20 s) and is not used.
+    NVENC keeps fetching frames itself: not measured. macOS decodes with VideoToolbox (unified memory). */
+const keepOnCard = ['-hwaccel', 'd3d11va', '-hwaccel_output_format', 'd3d11'];
+const toCard = ['-init_hw_device', 'd3d11va=card', '-filter_hw_device', 'card'], upload = 'format=nv12,hwupload';
+const isUpload = flags => flags.includes('-filter_hw_device');
+
+function decodeAttempts({ platform = process.platform, encoder, filtered = true } = {}) {
+  if (!encoder || encoder.startsWith('lib') || encoder === 'copy') return [[]];
+  if (platform === 'win32') {
+    if (!filtered && ['h264_amf', 'h264_nvenc'].includes(encoder)) return [keepOnCard, []];
+    return encoder === 'h264_amf' ? [toCard, []] : [[]];
+  }
+  if (platform === 'darwin') return [['-hwaccel', 'videotoolbox'], []];
+  return [[]];
+}
+
+/** Applies one of those ways to FFmpeg arguments. Frames that reach the encoder on the card are already 8-bit 4:2:0,
+    so the CPU pixel-format conversion (-pix_fmt) is dropped. Video outputs of a graph are named v, v0… or outv. */
+function withDecode(args, flags) {
+  if (!flags.length) return [...args];
+  const out = [...args];
+  if (isUpload(flags) || flags.includes('-hwaccel_output_format')) for (let i = out.indexOf('-pix_fmt'); i >= 0; i = out.indexOf('-pix_fmt')) out.splice(i, 2);
+  if (isUpload(flags)) {
+    const graph = out.indexOf('-filter_complex'), simple = out.indexOf('-vf');
+    if (graph >= 0) for (const [i, arg] of out.entries()) {
+      const label = out[i - 1] === '-map' && /^\[((?:out)?v\d*)\]$/.exec(arg)?.[1];
+      if (label) { out[graph + 1] += `;[${label}]${upload}[${label}card]`; out[i] = `[${label}card]`; }
+    } else if (simple >= 0) out[simple + 1] += ',' + upload;
+    else out.splice(out.indexOf('-c:v'), 0, '-vf', upload);
+  }
+  out.splice(out.indexOf('-i'), 0, ...flags);
+  return out;
+}
+
+module.exports = { detect, measure, estimate, candidates, decodeAttempts, withDecode, isUpload };

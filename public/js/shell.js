@@ -35,7 +35,7 @@
           lib.open = true;
           if (!libraryPrepared) {
             libraryPrepared = true;
-            for (const d of lib.querySelectorAll('.cm-layers-grid > details')) d.open = true;
+            for (const d of lib.querySelectorAll('.cm-lib-card')) d.open = true;
           }
         }
       }
@@ -57,12 +57,18 @@
     /* ---------- Keyboard shortcuts ---------- */
     const visibleButton = (...ids) => ids.map($).find(b => b && !b.hidden && !b.disabled);
     const modalOpen = () => !!document.querySelector('dialog[open]');
+    const writing = () => !!document.activeElement?.matches('textarea,input:not([type=range],[type=checkbox],[type=radio])');
     // One set of commands for keyboard, menu (desktop/main.cjs) and buttons.
     const commands = {
       showView,
       addFiles() { if (modalOpen()) return; showView('edit'); $('cm-add-inputs')?.click(); },
       run() { if (modalOpen()) return; showView('edit'); visibleButton('cm-run', 'cm-queue')?.click(); },
-      playMix() { if (modalOpen()) return; showView('edit'); $('cm-play-mix')?.click(); }
+      playMix() { if (!modalOpen()) window.CreoMaker?.playMix(); },
+      montage(name) { if (modalOpen()) return; showView('edit'); window.CreoMaker?.montage(name); },
+      addPaths(paths) { showView('edit'); window.CreoMaker?.addPaths(paths); },
+      // In a text field the same menu items undo typing.
+      undo() { if (writing()) document.execCommand('undo'); else if (!modalOpen()) window.CreoMaker?.undo(); },
+      redo() { if (writing()) document.execCommand('redo'); else if (!modalOpen()) window.CreoMaker?.redo(); }
     };
     window.CreoShell = Object.freeze(commands);
     // On macOS the desktop menu owns ⌘ shortcuts (Electron always registers them there); handling them here
@@ -90,7 +96,7 @@
       if (target.closest('#cm-drop')) return null;                     // the bin handles its own drop
       if (app.dataset.view === 'edit') return 'inputs';
       if (app.dataset.view === 'library') {
-        const card = target.closest('.cm-layers-grid > details');
+        const card = target.closest('.cm-lib-card');
         const list = card?.querySelector('[id$="-list"]')?.id || '';
         return { 'cm-tails-list': 'tails', 'cm-intros-list': 'intros', 'cm-music-list': 'music', 'cm-tailMusic-list': 'tailMusic' }[list] || false;
       }

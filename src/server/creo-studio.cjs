@@ -84,8 +84,8 @@ class Waves {
   peaks(file, probe, rate) {
     const samples = 4000, slice = Math.max(1, Math.round(samples / rate));
     return new Promise((resolve, reject) => {
-      const child = spawn(this.engine.ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-i', file,
-        '-map', '0:' + probe.audioIndex, '-ac', '1', '-ar', String(samples), '-f', 's16le', '-c:a', 'pcm_s16le', 'pipe:1'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = this.engine.own(spawn(this.engine.ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-i', file,
+        '-map', '0:' + probe.audioIndex, '-ac', '1', '-ar', String(samples), '-f', 's16le', '-c:a', 'pcm_s16le', 'pipe:1'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }));
       const peaks = [];
       let max = 0, count = 0, rest = null, error = '';
       child.stdout.on('data', chunk => {

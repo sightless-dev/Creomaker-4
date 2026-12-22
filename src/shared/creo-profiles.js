@@ -147,7 +147,20 @@
  function matchUserPreset(settings,list){return (list||[]).find(p=>Object.entries(p.settings).every(([k,v])=>same(settings?.[k],v)));}
 
  /* ---------- Bounded undo history of serialisable snapshots ---------- */
- function createHistory(limit=50){const stack=[];return {push(label,state){stack.push({label,state:JSON.stringify(state)});if(stack.length>limit)stack.shift();},pop(){const e=stack.pop();return e?{label:e.label,state:JSON.parse(e.state)}:null;},peek(){return stack.at(-1)?.label||'';},clear(){stack.length=0;},get size(){return stack.length;}};}
+ /** Undo and redo. States are kept as text, so later changes of the workspace never reach into the past. */
+ function createHistory(limit=50){
+  const past=[],future=[],pack=(label,state)=>({label,state:JSON.stringify(state)}),open=e=>({label:e.label,state:JSON.parse(e.state)});
+  return {
+   /** Remembers the state before a change; whatever was undone earlier can no longer be redone. */
+   push(label,state){past.push(pack(label,state));if(past.length>limit)past.shift();future.length=0;},
+   /** Steps back. With the current state in `now` the step can be redone. */
+   pop(now){const e=past.pop();if(!e)return null;if(now!==undefined)future.push(pack(e.label,now));return open(e);},
+   redo(now){const e=future.pop();if(!e)return null;past.push(pack(e.label,now));return open(e);},
+   peek:()=>past.at(-1)?.label||'',peekRedo:()=>future.at(-1)?.label||'',
+   clear(){past.length=future.length=0;},
+   get size(){return past.length;},get redoSize(){return future.length;}
+  };
+ }
 
  return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
 });

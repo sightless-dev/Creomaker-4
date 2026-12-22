@@ -32,7 +32,7 @@
 .cm-path-chip:hover { background: var(--fill-hover); }
 .cm-path-chip .ui-icon { width: 16px; height: 16px; color: var(--accent); }
 .cm-output-path-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
-.cm-beside-toggle { display: inline-flex; align-items: center; gap: 8px; margin-left: 6px; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
+#cm-output-mode { flex: none; margin-right: 4px; }
 
 /* ================= Медиатека ================= */
 .cm-library { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--gap); padding: 0 2px var(--gap) 2px; }
@@ -49,6 +49,7 @@
 .cm-assets-progress-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .cm-layers-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
+.cm-lib-column { display: grid; gap: var(--gap); min-width: 0; }
 .cm-lib-card { padding-bottom: 6px; }
 .cm-lib-card > summary {
   display: flex;
@@ -111,6 +112,32 @@
 .cm-track [data-play-track].is-playing { background: var(--accent-grad); color: #fff; box-shadow: var(--accent-glow); }
 .cm-track.is-playing .cm-track-name { color: var(--accent); }
 
+/* Tails and intros are pictures: tiles in playing order, dragged to reorder. Everything over the picture shares its cell. */
+.cm-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 4px; max-height: none; padding: 0 10px 8px; }
+.cm-tiles > .hint { grid-column: 1 / -1; }
+.cm-tiles .cm-track { position: relative; display: grid; grid-template: "pic" auto "name" auto / minmax(0, 1fr); gap: 6px; align-content: start; min-height: 0; padding: 5px 5px 7px; cursor: grab; }
+.cm-tiles .cm-track > * { grid-area: pic; z-index: 1; }
+.cm-tiles .cm-track .cm-thumb { z-index: 0; width: 100%; height: auto; aspect-ratio: 4 / 5; border-radius: 9px; cursor: pointer; transition: opacity .15s; }
+.cm-tiles .cm-thumb img { pointer-events: none; }
+.cm-tiles .cm-track:not(:has(> input:checked)) .cm-thumb { opacity: 0.5; }
+.cm-tiles .cm-track:hover .cm-thumb { opacity: 1; }
+.cm-tiles .cm-track > input[type=checkbox] { place-self: start; margin: 7px; }
+.cm-tiles .cm-track-name { grid-area: name; padding: 0 3px; font-size: 12px; }
+.cm-tiles .cm-track-name small:empty { display: none; }
+.cm-track-order { display: grid; place-items: center; place-self: start end; min-width: 20px; height: 20px; margin: 6px; padding: 0 5px; border-radius: 999px; background: rgba(12, 12, 18, 0.62); color: #fff; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; pointer-events: none; }
+.cm-tiles .cm-badge-missing { place-self: end center; margin-bottom: 8px; }
+.cm-tiles .cm-track [data-play-track] { place-self: center; width: 36px; height: 36px; background: rgba(20, 20, 26, 0.5); color: #fff; opacity: 0; transition: opacity .15s; }
+.cm-tiles .cm-track:hover [data-play-track], .cm-tiles .cm-track [data-play-track]:focus-visible { opacity: 1; }
+/* The mouse drags; the arrows are for the keyboard. */
+.cm-tiles .cm-track [data-order] { place-self: end start; margin: 5px; background: rgba(20, 20, 26, 0.62); color: #fff; opacity: 0; pointer-events: none; }
+.cm-tiles .cm-track [data-order="1"] { place-self: end; }
+.cm-tiles .cm-track [data-order]:focus-visible { opacity: 1; }
+.cm-tiles .cm-up .ui-icon { transform: rotate(90deg); }
+.cm-tiles .cm-down .ui-icon { transform: rotate(-90deg); }
+.cm-tiles .is-dragged { opacity: 0.35; }
+.cm-tiles .drop-before::before, .cm-tiles .drop-after::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: -3px; width: 3px; border-radius: 3px; background: var(--accent); }
+.cm-tiles .drop-after::before { left: auto; right: -3px; }
+
 /* ================= Экспорт ================= */
 .cm-delivery { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--gap); }
 .cm-delivery-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr); gap: var(--gap); }
@@ -166,7 +193,7 @@
 .cm-result-group > header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-width: 0; }
 .cm-result-group > header strong { font-size: 13px; font-weight: 640; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-result-group > header .cm-text-button { margin-left: auto; }
-.cm-output-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 10px; }
+.cm-output-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; }
 .cm-output {
   position: relative;
   display: flex;
@@ -182,15 +209,28 @@
   display: grid;
   place-items: center;
   width: 100%;
-  aspect-ratio: 16 / 10;
-  padding: 0;
+  aspect-ratio: 1;
+  padding: 10px 10px 2px;
   border: 0;
   border-radius: 14px 14px 0 0;
   overflow: hidden;
-  background: var(--media);
-  color: rgba(255, 255, 255, 0.5);
+  background: none;
+  color: var(--faint);
 }
-.cm-output-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+/* The picture keeps its own shape: no black bars around a vertical clip. */
+.cm-output-thumb img { display: block; max-width: 100%; max-height: 100%; min-height: 0; border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28); }
+.cm-output-time { position: absolute; top: 12px; right: 12px; padding: 2px 7px; border-radius: 999px; background: rgba(12, 12, 18, 0.62); color: #fff; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.cm-output.is-owed { background: none; box-shadow: inset 0 0 0 1px var(--hairline); }
+.cm-output.is-owed img { opacity: 0.32; filter: saturate(0.4); }
+.cm-output.is-now small { color: var(--accent); }
+/* A file that is not made yet already has the shape of its format. */
+.is-owed:not([data-target=""]) img { height: 100%; object-fit: cover; aspect-ratio: 9 / 16; }
+.is-owed[data-target="4:5"] img { aspect-ratio: 4 / 5; }
+.is-owed[data-target="1:1"] img { aspect-ratio: 1; }
+.is-owed:is([data-target="16:9"], [data-target="4:3"]) img { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.is-owed[data-target="4:3"] img { aspect-ratio: 4 / 3; }
+.cm-output.is-now img { opacity: 0.6; }
+.cm-output.is-now .cm-output-thumb::after { content: ""; position: absolute; width: 30px; height: 30px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, 0.28); border-top-color: #fff; animation: spin 1s linear infinite; }
 .cm-output-thumb > .ui-icon { width: 22px; height: 22px; }
 .cm-output-play {
   position: absolute;
@@ -355,48 +395,11 @@ dialog.cm-player-modal { width: min(94vw, 1000px); padding: 14px; }
 .cm-player-controls input[type=range] { accent-color: #fff; }
 .cm-player-seek { flex: 1; }
 .cm-player-volume { width: 80px; }
-.cm-player-modal.is-mix .cm-player-volume, .cm-player-modal.is-mix #cm-player-mute { display: none; }
 #cm-player-meta { margin-top: 8px; padding: 0 4px; }
 #cm-player-meta:empty { display: none; }
-/* «С музыкой»: the mixer sits beside the picture, so every track stays visible without scrolling. */
-dialog.cm-player-modal.is-mix[open] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
-  grid-template-areas: "head head" "video mix" "meta meta";
-  column-gap: 14px;
-  width: min(96vw, 1080px);
-}
-.cm-player-modal.is-mix .dialog-heading { grid-area: head; }
-.cm-player-modal.is-mix .cm-player-box { grid-area: video; }
-.cm-player-modal.is-mix .cm-player-box video { max-height: max(240px, calc(100vh - 230px)); }
-.cm-player-modal.is-mix #cm-player-meta { grid-area: meta; }
-.cm-mix-panel { grid-area: mix; display: flex; flex-direction: column; gap: 6px; align-self: start; max-height: max(240px, calc(100vh - 230px)); overflow-y: auto; }
-.cm-mix-head { padding: 2px 4px 4px; color: var(--muted); font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; }
-.cm-mix-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 58px auto;
-  grid-template-areas: "name name name" "range num pct";
-  align-items: center;
-  gap: 6px 8px;
-  padding: 9px 10px;
-  border-radius: 12px;
-  background: var(--glass-2);
-  box-shadow: inset 0 0 0 1px var(--hairline);
-  font-size: 12.5px;
-}
-.cm-mix-name { grid-area: name; display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 560; }
-.cm-mix-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cm-mix-name .ui-icon { width: 15px; height: 15px; color: var(--accent); }
-.cm-mix-row input[type=range] { grid-area: range; width: 100%; }
-.cm-mix-row input[type=number] { grid-area: num; height: 26px; padding: 0 6px; }
-.cm-mix-row > .hint { grid-area: pct; }
-@media (max-width: 900px) {
-  dialog.cm-player-modal.is-mix[open] { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "video" "mix" "meta"; }
-}
-
 /* ================= Advanced dialog ================= */
 dialog.cm-advanced-modal { width: min(94vw, 720px); padding: 16px; }
-.cm-adv-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 14px; min-height: 340px; }
+.cm-adv-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 14px; min-height: min(62vh, 400px); }
 .cm-adv-nav { display: flex; flex-direction: column; gap: 3px; }
 .cm-adv-nav > button {
   display: flex;
@@ -461,11 +464,9 @@ dialog.cm-dir-modal { width: min(92vw, 520px); }
 /* ================= Responsive ================= */
 @media (max-width: 1280px) {
   .cm-workbench { grid-template-columns: minmax(214px, 240px) minmax(0, 1fr) minmax(286px, 310px); }
-  .cm-scale-group .ui-icon { display: none; }
   .cm-path-chip { max-width: 320px; }
 }
 @media (max-width: 1120px) {
-  .cm-quick-tip { display: none; }
   .cm-output-label { display: none; }
   .cm-workbench { grid-template-columns: minmax(200px, 220px) minmax(0, 1fr) minmax(276px, 296px); }
 }
@@ -492,7 +493,6 @@ dialog.cm-dir-modal { width: min(92vw, 520px); }
 }
 @media (max-width: 600px) {
   #cm-preview-toggle { display: inline-grid; }
-  .cm-editor[data-compact-preview=closed] #cm-stage,
-  .cm-editor[data-compact-preview=closed] .cm-scrub { display: none; }
+  .cm-editor[data-compact-preview=closed] #cm-stage { display: none; }
   .tb-title { display: none; }
 }

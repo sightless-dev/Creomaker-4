@@ -30,11 +30,11 @@ async function fileHash(file, signal) {
 function decode(engine, file, seek, args, signal) {
   cancelled(signal);
   return new Promise((resolve, reject) => {
-    const child = spawn(engine.ffmpeg, [
+    const child = engine.own(spawn(engine.ffmpeg, [
       '-hide_banner', '-nostdin', '-loglevel', 'error', '-threads', '1',
       '-filter_threads', '1', '-protocol_whitelist', 'file,pipe',
       '-ss', String(seek), '-i', file, ...args, 'pipe:1'
-    ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }));
     const chunks = [];
     let size = 0;
     let error = '';

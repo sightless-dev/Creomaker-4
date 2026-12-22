@@ -16,6 +16,7 @@ const crypto = require('node:crypto');
 const T = require('../shared/creo-timeline.js');
 const P = require('../shared/creo-profiles.js');
 const F = require('./creo-filters.cjs');
+const { withDecode, isUpload } = require('./creo-encoders.cjs');
 const Verification = require('./creo-verification.cjs');
 
 const STOPPED = 'Обработка остановлена.';
@@ -119,7 +120,7 @@ class Job {
   }
   update(label) {
     if (label) this.label = label;
-    this.onUpdate({ label: this.label || 'Подготовка к экспорту', progress: this.progress, done: this.done, total: this.total, outputs: [...this.outputs] });
+    this.onUpdate({ label: this.label || 'Подготовка к экспорту', progress: this.progress, done: this.done, total: this.total, outputs: [...this.outputs], active: [...this.active.values()] });
   }
   status() {
     const names = [...this.active.values()];
@@ -263,15 +264,14 @@ async function renderClean(engine, request) {
   };
   /** One FFmpeg run that decodes `parts` once and writes one file per target: [{file, lines, label}]. */
   const encode = async ({ inputsOf, source, targets, encoder, frames, fps, report, abort }) => {
-    const attempts = engine.decodeFlags(encoder);
-    for (const [index, flags] of attempts.entries()) {
-      const args = ['-y'];
-      for (const input of inputsOf) args.push(...(input.picture ? [] : [...flags, '-threads', String(slots.threads)]), ...(input.options || []), '-i', input.path);
+    const build = way => {
+      const args = ['-y'], decode = isUpload(way) ? [] : way;
+      for (const input of inputsOf) args.push(...(input.picture ? [] : [...decode, '-threads', String(slots.threads)]), ...(input.options || []), '-i', input.path);
       args.push('-filter_complex', [...source, ...targets.flatMap(t => t.lines)].join(';'));
       for (const [i, t] of targets.entries()) args.push('-map', `[${t.label}]`, '-an', '-map_metadata', '-1', ...videoArgs(encoder), ...(i < targets.length - 1 ? ['-threads', String(slots.threads)] : []), t.file);
-      try { return await engine.run('ffmpeg', args, { signal: abort, threads: slots.threads, duration: frames / fps, progress: report }); }
-      catch (error) { if (abort?.aborted || index === attempts.length - 1) throw error; }
-    }
+      return isUpload(way) ? withDecode(args, way) : args;
+    };
+    return engine.tryWays(engine.decodeWays(encoder), build, { signal: abort, threads: slots.threads, duration: frames / fps, progress: report });
   };
   const tempFile = key => path.join(cache.dir || work, key.slice(0, 24) + '-' + crypto.randomUUID().slice(0, 8) + '.part.mp4');
 

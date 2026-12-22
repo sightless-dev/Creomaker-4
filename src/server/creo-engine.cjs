@@ -16,7 +16,7 @@ const T=require('../shared/creo-timeline.js');
 const Filters=require('./creo-filters.cjs');
 const Encoders=require('./creo-encoders.cjs');
 const Render=require('./creo-render.cjs');
-const {num,f,editConfig,processingSettings,variantFilter,uniqueFilter,videoGain,musicFilter,musicSpan}=Filters,{shortError}=Render;
+const {num,f,editConfig,processingSettings,variantFilter,uniqueFilter,videoGain,musicFilter,musicSpan}=Filters,{shortError}=Render,{decodeAttempts,withDecode,isUpload}=Encoders;
 const formats=P.formats;
 const defaults = { ...P.defaults, mode:'clean', tiktokBitrate:P.tiktok.bitrate, tiktokSize:'source', compression:'custom', acceleration:'auto', country:'', metadataTitle:'', metadataTopic:'', metadataLanguage:'', metadataTags:{}, nameTag:'', formats:['9:16','1:1'], scale:'crop', resolution:1080, quality:false, previewFormat:'', crf:23, preset:'superfast', threads:0, noise:false, bitrateEnabled:false, bitrate:12000, tailmix:true, intro:false, introSeconds:0, musicMix:true, musicNormalize:false, tailNoMusic:false, videoVolume:100, tailSeconds:60, fade:1.5, copies:1, uniqueNoise:5, hue:2, saturation:1.02, contrast:1.03, brightness:0, speed:2, flip:true, metadata:true, jpeg:95, zoom:2, rotate:1.5, blur:1, pitch:15 };
 function config(raw={}) {
@@ -67,27 +67,6 @@ function tiktokWorkers({cores=1,gpu=false,files=Infinity,limit=0}={}){
   const threads=limit?Math.max(1,Math.floor(limit/parallel)):0;
   return {parallel,x264Threads:Math.min(6,threads||Math.ceil(cores*1.5/parallel)),threads};
 }
-/** Decoding before a GPU encoder, fastest first; the last entry (no flags) is plain CPU decoding.
-    Measured on Windows with FFmpeg 6.1.1, Ryzen 5 5600 + Radeon RX 7900 XT, 126 s of 1080x1920 H.264 to AMF:
-    d3d11va decoding with every frame copied back to memory and uploaded again took 20,2 s, CPU decoding 13,3 s,
-    frames kept on the GPU 6,4 s (x264 ultrafast on the CPU 8,6 s). So on Windows the frames stay on the GPU when
-    nothing touches them on the way (no filter, no rotation); otherwise the CPU decodes, which beats the copy back.
-    macOS keeps VideoToolbox decoding (unified memory, not measured). */
-function decodeAttempts({platform=process.platform,encoder,filtered=true}={}){
-  if(!encoder||encoder.startsWith('lib')||encoder==='copy')return [[]];
-  if(platform==='win32')return !filtered&&['h264_amf','h264_nvenc'].includes(encoder)?[['-hwaccel','d3d11va','-hwaccel_output_format','d3d11'],[]]:[[]];
-  if(platform==='darwin')return [['-hwaccel','videotoolbox'],[]];
-  return [[]];
-}
-/** Inserts decode flags before the first input. Frames kept on the GPU are passed to the encoder as they are,
-    so a CPU pixel-format conversion (-pix_fmt) is dropped: the encoder reads the decoder's 8-bit 4:2:0 surface. */
-function withDecode(args,flags){
-  if(!flags.length)return [...args];
-  const out=[...args],gpuFrames=flags.includes('-hwaccel_output_format');
-  if(gpuFrames)for(let i=out.indexOf('-pix_fmt');i>=0;i=out.indexOf('-pix_fmt'))out.splice(i,2);
-  out.splice(out.indexOf('-i'),0,...flags);
-  return out;
-}
 function preferredStream(streams,type,score){
   return streams.filter(stream=>stream.codec_type===type).sort((a,b)=>
     Number(a.disposition?.attached_pic||0)-Number(b.disposition?.attached_pic||0)||
@@ -97,14 +76,17 @@ function preferredStream(streams,type,score){
 }
 class Engine {
   constructor(root){this.texture=path.join(root,'src','server','assets','paper-texture.png');this.ffmpeg=toolPath(root,'ffmpeg');this.ffprobe=toolPath(root,'ffprobe');this.cache=new Map();
-    this.cores=Math.max(1,os.availableParallelism?.()||os.cpus().length||1);this.dataDir='';this.cacheDir='';}
+    this.cores=Math.max(1,os.availableParallelism?.()||os.cpus().length||1);this.dataDir='';this.cacheDir='';this.children=new Set();}
+  /** Every process started here is known, so closing the app leaves no FFmpeg behind. */
+  own(child){this.children.add(child);const gone=()=>this.children.delete(child);child.once('close',gone);child.once('error',gone);return child;}
+  stop(){for(const child of this.children)child.kill();}
   run(tool,args,{signal,progress,duration=1,threads=0}={}) {return new Promise((resolve,reject)=>{
     if(signal?.aborted)return reject(Error('Обработка остановлена.'));
     const ff=tool==='ffmpeg';if(ff){args=args.flatMap((v,i)=>v==='-i'&&args[i-1]!=='lavfi'?['-protocol_whitelist','file,pipe','-i']:[v]);}else args=['-protocol_whitelist','file,pipe',...args];
     const th=Number(threads)||0;
     const threadFlags=th>0?['-threads',String(th),'-filter_threads',String(th),'-filter_complex_threads',String(th)]:['-threads','0'];
     const all=ff?['-hide_banner','-nostdin','-loglevel','error',...threadFlags,...args.slice(0,-1),'-threads',String(th),'-progress','pipe:1','-nostats',args.at(-1)]:args;
-    const child=spawn(ff?this.ffmpeg:this.ffprobe,all,{windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']});let output='',error='',line='';
+    const child=this.own(spawn(ff?this.ffmpeg:this.ffprobe,all,{windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']}));let output='',error='',line='';
     const abort=()=>child.kill();signal?.addEventListener('abort',abort,{once:true});
     child.stdout.on('data',b=>{if(!ff){output+=b;if(output.length>1000000)child.kill();return;}line+=b;const lines=line.split('\n');line=lines.pop();for(const l of lines){const m=/^out_time_us=(\d+)/.exec(l);if(m)progress?.(Math.min(.995,Number(m[1])/1000000/duration));}});
     child.stderr.on('data',b=>{error=(error+b).slice(-5000)});
@@ -150,7 +132,8 @@ class Engine {
     if(!this.filtersPromise)this.filtersPromise=new Promise(resolve=>execFile(this.ffmpeg,['-hide_banner','-filters'],{windowsHide:true,maxBuffer:4e6},(error,out)=>resolve(new Set(String(out||'').split('\n').map(line=>line.trim().split(/\s+/)[1]).filter(Boolean)))));
     return (await this.filtersPromise).has(filter);
   }
-  decodeFlags(encoder){return decodeAttempts({platform:this.platform||process.platform,encoder,filtered:true});}
+  /** Ways to feed this encoder here. When the card refuses explicit uploads (an old driver), they are not tried again. */
+  decodeWays(encoder,filtered=true){return decodeAttempts({platform:this.platform||process.platform,encoder,filtered}).filter(flags=>!isUpload(flags)||!this.uploadRefused);}
   codec(s){
     const profile=P.compression[s.compression];
     if(profile?.args)return [...profile.args,'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k'];
@@ -222,14 +205,20 @@ class Engine {
     const graph=Array.from({length:count},(_,i)=>`[${i}:${stream}]trim=end_frame=1,${vf}[t${i}]`).join(';')+';'+Array.from({length:count},(_,i)=>`[t${i}]`).join('')+`hstack=inputs=${count}[strip]`;
     await this.run('ffmpeg',[...args,'-filter_complex',graph,'-map','[strip]','-an','-frames:v','1','-q:v','5',output],{signal});
   }
-  /** Runs an FFmpeg encode, trying the decode paths of decodeAttempts() in order. `filtered: false` tells it that
-      no CPU filter touches the frames, so a GPU encoder may take them straight from the GPU decoder. */
+  /** Runs an FFmpeg encode, trying decodeWays() in order. `filtered: false` tells it that no CPU filter touches the
+      frames, so a GPU encoder may take them straight from the GPU decoder. */
   async runAccelerated(args,options,onFallback=()=>{},{filtered=true}={}){
     const codecIndex=args.indexOf('-c:v'),encoder=codecIndex<0?null:args[codecIndex+1];
-    const attempts=args.includes('lavfi')||args.includes('concat')?[[]]:decodeAttempts({platform:this.platform||process.platform,encoder,filtered});
-    for(const [index,flags] of attempts.entries()){
-      try{return await this.run('ffmpeg',withDecode(args,flags),options);}
-      catch(e){if(options.signal?.aborted||index===attempts.length-1)throw e;onFallback(encoder);}
+    const ways=args.includes('lavfi')||args.includes('concat')?[[]]:this.decodeWays(encoder,filtered);
+    return this.tryWays(ways,flags=>withDecode(args,flags),options,()=>onFallback(encoder));
+  }
+  async tryWays(ways,build,options,onFallback=()=>{}){
+    for(const [index,flags] of ways.entries()){
+      try{
+        const result=await this.run('ffmpeg',build(flags),options);
+        if(index&&isUpload(ways[index-1]))this.uploadRefused=true;
+        return result;
+      }catch(e){if(options.signal?.aborted||index===ways.length-1)throw e;onFallback();}
     }
   }
   async process(request,resolveMedia,outDir,{signal,reportDir,resolveOverlay=()=>{throw Error('Картинка надписи не найдена.');},onUpdate=()=>{}}={}) {
@@ -277,8 +266,9 @@ class Engine {
     await fs.mkdir(outDir,{recursive:true});
     const work=await fs.mkdtemp(path.join(path.dirname(outDir),'.creomaker-work-'));
     const outputs=[],failed=[],active=new Map(),total=inputs.length;let next=0,done=0;
-    const label=()=>{const names=[...active.keys()].map(i=>inputs[i].name);return 'TikTok · '+(done+failed.length)+' из '+total+(names.length?' · '+names.join(', '):'');};
-    const update=(text=label())=>{const running=[...active.values()].reduce((a,b)=>a+b,0);onUpdate({label:text,progress:Math.min(1,(done+failed.length+running)/total),done,total,outputs:[...outputs]});};
+    const working=()=>[...active.keys()].map(i=>inputs[i].name);
+    const label=()=>{const names=working();return 'TikTok · '+(done+failed.length)+' из '+total+(names.length?' · '+names.join(', '):'');};
+    const update=(text=label())=>{const running=[...active.values()].reduce((a,b)=>a+b,0);onUpdate({label:text,progress:Math.min(1,(done+failed.length+running)/total),done,total,outputs:[...outputs],active:working()});};
     const encName=e=>({h264_videotoolbox:'Apple VideoToolbox (GPU)',h264_nvenc:'NVIDIA NVENC (GPU)',h264_amf:'AMD AMF (GPU)',h264_qsv:'Intel QSV (GPU)'})[e]||'CPU (x264 ultrafast)';
     update('TikTok · '+(s.tiktokBitrate/1000).toLocaleString('ru-RU')+' Мбит/с · '+encName(encoders[0])+' · одновременно файлов: '+parallel);
     const encodeOne=async index=>{
