@@ -21,6 +21,8 @@ on:
 permissions:
   contents: write
 
+# A newer push replaces the running build. Jobs below use !cancelled(), not always():
+# with always() a replaced build kept its place in the queue for another ten minutes.
 concurrency:
   group: desktop-build-${{ github.ref }}
   cancel-in-progress: true
@@ -42,7 +44,7 @@ jobs:
 
   mac:
     needs: release
-    if: ${{ always() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -129,7 +131,7 @@ jobs:
   # (Electron 37 supports macOS 11 Big Sur and newer; older runners are no longer available).
   mac-compat:
     needs: mac
-    if: ${{ always() && needs.mac.result != 'cancelled' }}
+    if: ${{ !cancelled() && needs.mac.result != 'cancelled' }}
     strategy:
       fail-fast: false
       matrix:
@@ -180,7 +182,7 @@ jobs:
 
   windows:
     needs: release
-    if: ${{ always() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
