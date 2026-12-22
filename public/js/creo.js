@@ -28,6 +28,13 @@
  /* Video layers stored as ordered id lists (tails at the end, intros at the start); audio layers carry a volume. */
  const idKinds=new Set(['tails','intros']);
  const blankWorkspace=()=>({settings:{...initial},selected:[],tails:[],intros:[],music:[],tailMusic:[],edits:{},userPresets:[],hiddenInputs:[],hiddenSelected:[]});
+ const everything=kind=>media.filter(m=>m.kind===kind).map(m=>idKinds.has(kind)?m.id:{id:m.id,volume:8});
+ /* Tails are on from the start, but a fresh install has none until the library is downloaded or a tail is added.
+    Until then the switch rests, so the first video can be exported right away; it returns with the first tail. */
+ function settleTails(){const s=workspace.settings,any=media.some(m=>m.kind==='tails');
+  if(!any&&s.tailmix){s.tailmix=false;workspace.tailsWait=true;}
+  else if(any&&workspace.tailsWait){s.tailmix=true;delete workspace.tailsWait;if(!workspace.tails.length)workspace.tails=everything('tails');return true;}
+  return false;}
  let platform='win32',libraryRefresh,libraryDir='';
  let token=null,opening=null,loaded=false,source=null,media=[],jobs=[],workspace=blankWorkspace(),current=null,selectedJob=null,saveTimer,opened=0,busy=false,visible=false,available=true;
  let importTask=null,uploadController=null,settingsDirty=false,presetFormMode=null;
@@ -238,16 +245,7 @@
   if($('cm-tail-duration-control'))$('cm-tail-duration-control').hidden=off;
   syncTailPills();
   $('cm-music-normalize-row').hidden=!musicOn;
-  const quietTail=!off&&!!s.tailNoMusic;if($('cm-tail-no-music-row'))$('cm-tail-no-music-row').hidden=off||!musicOn;
-  const sub=$('cm-music-mix-sub');if(sub)sub.textContent=unique?'Музыка поверх каждого варианта':off?'Музыка поверх ролика, видеохвосты выключены':quietTail?'Фоновая музыка только поверх ролика, хвосты без неё':'Фоновая музыка поверх ролика и видеохвостов';
-  const n=k=>workspace[k].length,seconds=s.tailSeconds;
-  const length=seconds%60===0?seconds/60+' мин':seconds+' с';
-  const parts=[];
-  if(!unique&&s.intro)parts.push(n('intros')?'Вставка в начале: '+n('intros')+(s.introSeconds>0?' · '+introLabel(s.introSeconds):''):'Вставка: 0');
-  if(!unique)parts.push(s.tailmix?(n('tails')?'Хвосты '+length:'Хвосты: 0'):'Без хвостов');
-  parts.push(musicOn?(off?'Только аудио: '+n('music'):'Музыка: '+n('music')):'Аудио выкл.');
-  if(quietTail&&musicOn)parts.push('хвосты без музыки');else if(!unique&&s.tailmix&&musicOn&&n('tailMusic'))parts.push('для хвостов: '+n('tailMusic'));
-  if($('cm-layers-summary'))$('cm-layers-summary').textContent=parts.join(' · ');}
+  if($('cm-tail-no-music-row'))$('cm-tail-no-music-row').hidden=off||!musicOn;}
  function updateNameExample(){const s=workspace.settings,m=current&&workspace.selected.includes(current.id)?current:selectedMedia()[0]||current;const unique=s.mode==='unique';
   $('cm-name-example').textContent=P.outputName({index:0,name:m?.name||'ролик.mp4',target:unique?1:s.mode==='tiktok'?'tiktok':(s.formats[0]||'9:16'),mode:s.mode,image:unique&&isImage(m),tag:s.nameTag});}
  function updateMode(){const mode=workspace.settings.mode,unique=mode==='unique',tiktok=mode==='tiktok',clean=mode==='clean';
@@ -261,7 +259,6 @@
   // TikTok is governed by its bitrate, so the quality switch only applies to the other modes.
   if($('cm-quality-row'))$('cm-quality-row').hidden=tiktok;
   if($('cm-clean-extra'))$('cm-clean-extra').hidden=!clean;$('cm-style-presets').hidden=!unique;profileStatus();syncCopyPills();syncScaleUI();syncTailPills();syncTikTok();
-  const ind=$('cm-mode-indicator');if(ind)ind.textContent=unique?'Стили и копии':tiktok?'Битрейт для TikTok':'Форматы и слои';
   syncPresetSectionVisibility();
   $('creo-view').dataset.cmMode=workspace.settings.mode;renderFiles();updateStage();updateNameExample();updateEstimate();
  }
@@ -383,9 +380,10 @@
     // Linking the same file twice returns the existing library entry.
     if(refs.has(m.id))media[media.findIndex(x=>x.id===m.id)]=m;else media.push(m);refs.set(m.id,m);added++;last=m;imported.push(m);
     if(kind==='inputs'){if(!workspace.selected.includes(m.id))workspace.selected.push(m.id);workspace.hiddenInputs=(workspace.hiddenInputs||[]).filter(v=>v!==m.id);}
-    else if(!workspace[kind].some(v=>(typeof v==='string'?v:v.id)===m.id))workspace[kind].push(idKinds.has(kind)?m.id:{id:m.id,volume:8});await persist();}
+    else if(!workspace[kind].some(v=>(typeof v==='string'?v:v.id)===m.id))workspace[kind].push(idKinds.has(kind)?m.id:{id:m.id,volume:8});
+    if(kind==='tails'&&settleTails())settingsHTML();await persist();}
    catch(e){if(signal.aborted)throw e;failed.push(file.name+': '+e.message);}}
-  renderFiles();renderLibrary();
+  renderFiles();renderLibrary();if(kind!=='inputs')updateStage();
   if(failed.length)status('Добавлено '+added+' из '+selected.length+'. Не добавлены: '+failed.slice(0,3).join('; '),true);else status('');
   // The import ends here; the first preview renders independently and never holds the run button.
   // Open the first file of this import that the current mode can process (a photo is skipped in Подготовка).
@@ -637,7 +635,7 @@
   const sel=selectedMedia(),usable=videoOnly()?sel.filter(m=>!isImage(m)):sel,skippedPhotos=sel.length-usable.length;$('cm-input-count').hidden=!sel.length;$('cm-input-count').textContent=usable.length+' / '+visibleInputs().length;$('cm-input-count').setAttribute('aria-label','В пакете: '+usable.length);$('cm-input-count').title=skippedPhotos?'Ещё '+plural(skippedPhotos,'фото','фото','фото')+' отмечено, в «'+modeNames[s.mode]+'» фото пропускаются':'';
   const reason=runBlockers(p);$('cm-run').hidden=busy;$('cm-queue').hidden=!busy;$('cm-run').textContent=runLabel(s.mode);$('cm-run').classList.toggle('cm-run-tiktok',s.mode==='tiktok');
   if((s.mode!=='clean'||p.formats.length)&&$('cm-status').textContent==='Нужен хотя бы один формат.')status('');
-  $('cm-run').disabled=$('cm-queue').disabled=!!reason;if($('cm-plan-open'))$('cm-plan-open').disabled=!sel.length;
+  $('cm-run').disabled=$('cm-queue').disabled=!!reason;
   $('cm-run-reason').textContent=reason&&available&&!importTask&&!sel.length?'Сначала добавьте и выберите файлы.':reason||(queued?'В очереди: '+queued:'');
   $('cm-run-reason').classList.toggle('is-blocked',!!reason&&!!sel.length);
   updateNameExample();updateTailFields();presetState();updatePlanIfOpen(p);updateAdvancedSummary();}
@@ -764,7 +762,8 @@
      migrateQuality(s);
      workspace={...blankWorkspace(),...saved,settings:s};workspace.selected=workspace.selected.filter(id=>refs.has(id));for(const kind of ['tails','intros','music','tailMusic'])workspace[kind]=(workspace[kind]||[]).filter(v=>refs.has(typeof v==='string'?v:v.id));
     const n=P.normalizePresets(saved.userPresets);workspace.userPresets=n.presets;dropped=n.dropped;if(dropped.length)workspace.rejectedPresets=[...(saved.rejectedPresets||[]),...(saved.userPresets||[]).filter(p=>!n.presets.some(x=>x.id===p?.id))].slice(-40);save();}
-   else{workspace=blankWorkspace();workspace.selected=visibleInputs().map(m=>m.id);for(const kind of ['tails','music','tailMusic'])workspace[kind]=media.filter(m=>m.kind===kind).map(m=>kind==='tails'?m.id:{id:m.id,volume:8});workspace.intros=[];}
+   else{workspace=blankWorkspace();workspace.selected=visibleInputs().map(m=>m.id);for(const kind of ['tails','music','tailMusic'])workspace[kind]=everything(kind);}
+   settleTails();
    history.clear();loaded=true;engineStatus();setTimeout(()=>{if(available)detectHardware();},2500);linkFiles=!!catalog.linkFiles;libraryDir=catalog.libraryDir||'';updateLibraryDirUI();outputMode=catalog.outputMode||'folder';updateOutputDirUI(catalog.outputRoot,catalog.defaultOutputRoot,catalog.isCustomOutput);
    settingsHTML();renderFiles();renderLibrary();updateMode();renderActive();renderJobs();$('cm-cancel').disabled=$('cm-cancel').hidden=!busy;updateUndo();if(visible)events();
    // Reopening the app shows a clip right away instead of an empty viewer over a full batch.
@@ -791,14 +790,17 @@
    for(const [id,item] of refs)if(item.builtin)refs.delete(id);
    for(const item of bundled)refs.set(item.id,item);
    media=[...media.filter(item=>!item.builtin),...bundled].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
-   let changed=false;
+   let changed=settleTails();
    for(const kind of ['tails','intros','music','tailMusic']){
     const keep=workspace[kind].filter(item=>refs.has(typeof item==='string'?item:item.id));
-    changed||=keep.length!==workspace[kind].length;
-    workspace[kind]=keep;
+    // The first files of a kind, usually the library just downloaded, are chosen the same way as when they come with the app.
+    const next=!keep.length&&kind!=='intros'&&!known.some(item=>item.kind===kind)?everything(kind):keep;
+    changed||=next.length!==workspace[kind].length;
+    workspace[kind]=next;
    }
+   if(changed)settingsHTML();
    renderLibrary();
-   if(changed)save();
+   if(changed){save();updateStage();}
   }).finally(()=>{libraryRefresh=null;});
   return libraryRefresh;
  }
@@ -852,7 +854,13 @@
   on(id,'change',e=>{if(!e.target.checkValidity()){e.target.reportValidity();return;}checkpoint('параметр','setting:'+key);workspace.settings[key]=e.target.type==='checkbox'?e.target.checked:(e.target.tagName==='SELECT'||e.target.type==='text'&&!e.target.dataset.decimal)?e.target.value:Number(e.target.value);profileStatus();
    // Turning the intro on with nothing chosen picks the first intro, so the switch never leads to a blocked run.
    if(key==='intro'&&e.target.checked&&!workspace.intros.length){const first=media.find(m=>m.kind==='intros'&&!m.missing);if(first){workspace.intros=[first.id];renderLibrary();}}
+   if(key==='tailmix'){delete workspace.tailsWait;if(e.target.checked&&!workspace.tails.length)chooseTails(e.target);}
    save();updateEstimate();if(['tailmix','intro','musicMix','tailNoMusic','tailSeconds','fade'].includes(key)){updateTailFields();syncTailPills();}updateStage();});
+ /** The tail switch was turned on with nothing chosen: take all tails, and with an empty library show where they are added. */
+ function chooseTails(input){
+  workspace.tails=everything('tails');renderLibrary();if(workspace.tails.length)return;
+  workspace.settings.tailmix=input.checked=false;workspace.tailsWait=true;
+  window.CreoShell?.showView('library');status('Хвостов пока нет. Добавьте свои или скачайте базовую библиотеку.');}
  /* Volume of the clip's own sound (0–200 %, 100 = as recorded), set in the mixer next to the tracks. */
  function setVideoVolume(value,commit){const v=Math.max(0,Math.min(200,Math.round(Number(value))));if(!Number.isFinite(v))return;
   if(workspace.settings.videoVolume!==v){checkpoint('громкость видео','setting:videoVolume');workspace.settings.videoVolume=v;}
@@ -941,7 +949,7 @@
  document.addEventListener('pointerdown',e=>{for(const p of popovers)if(p.open&&!p.contains(e.target)&&!e.target.closest('.ed-main,.tl'))p.open=false;},true);
  on('cm-undo','click',undo);on('cm-redo','click',redo);
  on('cm-run','click',run);on('cm-queue','click',run);
- on('cm-plan-open','click',()=>{renderPlan();$('cm-plan-dialog').showModal();});on('cm-plan-run','click',run);
+ on('cm-plan-run','click',run);
  on('cm-plan-close','click',()=>$('cm-plan-dialog').close());on('cm-plan-cancel','click',()=>$('cm-plan-dialog').close());
  on('cm-cancel','click',async()=>{const j=jobs.find(j=>j.status==='running');if(j){await api('cancel',{method:'POST',data:{id:j.id}});status('Останавливаем задачу… Уже готовые файлы сохранятся.');}});
  on('cm-job-cancel','click',async()=>{const j=jobs.find(v=>v.id===selectedJob);if(j&&(j.status==='running'||j.status==='queued'))await api('cancel',{method:'POST',data:{id:j.id}});});
@@ -1061,9 +1069,9 @@
  on('cm-export-folder','click',async()=>{const dir=await window.showDirectoryPicker({mode:'readwrite'}),j=jobs.find(j=>j.id===selectedJob);const outputDir=await dir.getDirectoryHandle('CreoMaker-'+j.id,{create:true});let n=0;for(const file of j.outputs){status('Сохраняем '+(++n)+'/'+j.outputs.length+' · '+file.name);const response=await fetch(outputURL(j.id,file.name));if(!response.ok)throw Error('Не удалось прочитать результат '+file.name+'. Сохранено '+(n-1)+' из '+j.outputs.length+'.');const handle=await outputDir.getFileHandle(file.name,{create:true}),stream=await handle.createWritable();await response.body.pipeTo(stream);}status('Все результаты ('+n+') сохранены в папку CreoMaker-'+j.id.slice(0,8)+'….');});
  // Presets
  on('cm-user-preset','change',e=>{workspace.activePreset=e.target.value||undefined;save();renderPresets();});
- on('cm-preset-apply','click',applyUserPreset);on('cm-preset-save','click',()=>openPresetForm('create'));on('cm-preset-rename','click',()=>openPresetForm('rename'));
- on('cm-preset-form','submit',e=>{e.preventDefault();return submitPresetForm();});on('cm-preset-cancel','click',()=>{closePresetForm();$('cm-preset-save')?.focus();});
- $('cm-preset-form').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closePresetForm();$('cm-preset-save')?.focus();}});
+ on('cm-preset-apply','click',applyUserPreset);on('cm-preset-rename','click',()=>openPresetForm('rename'));
+ on('cm-preset-form','submit',e=>{e.preventDefault();return submitPresetForm();});on('cm-preset-cancel','click',closePresetForm);
+ $('cm-preset-form').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closePresetForm();}});
  on('cm-preset-update','click',async()=>{const p=workspace.userPresets.find(x=>x.id===workspace.activePreset);if(!p)return;if(!await askConfirm('Перезаписать пресет «'+p.name+'»?','Текущие параметры обработки заменят сохранённые'+(p.library?' вместе с выбранными хвостами и музыкой':'')+'.','Перезаписать'))return;
   workspace.userPresets=P.updatePreset(workspace.userPresets,p.id,workspace.settings,p.library?layers():undefined);renderPresets();try{await persist();status('Пресет «'+p.name+'» обновлён.');}catch(e){status('Пресет обновлён, но не сохранён на устройстве: '+e.message,true);}});
  on('cm-preset-delete','click',async()=>{const p=workspace.userPresets.find(x=>x.id===workspace.activePreset);if(!p)return;if(!await askConfirm('Удалить пресет «'+p.name+'»?','Текущие настройки и прошлые результаты не изменятся.','Удалить',true))return;
@@ -1140,6 +1148,6 @@
 
  /** Files opened with CreoMaker from Explorer or Finder. */
  async function addPaths(paths){await open();await upload(paths.map(p=>({name:p.split(/[\\/]/).pop(),localPath:p})),'inputs');}
- window.CreoMaker={open,setVisible,close,refreshLibrary,stopPlayback,playMix,undo,redo,montage:name=>editor.command(name),addPaths:paths=>addPaths(paths).catch(e=>status(userMessage(e),true))};
+ window.CreoMaker={open,setVisible,close,refreshLibrary,stopPlayback,playMix,undo,redo,savePreset:()=>{openPresetForm('create');$('cm-preset-form').scrollIntoView({block:'nearest'});},montage:name=>editor.command(name),addPaths:paths=>addPaths(paths).catch(e=>status(userMessage(e),true))};
 })();
 

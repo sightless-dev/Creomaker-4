@@ -29,8 +29,10 @@ const GRID = [36, 64];
   const square = (color, from) => `drawbox=x=280:y=120:w=80:h=120:color=${color}:t=fill:enable='between(t,${from},${from + 0.999})'`;
   await engine.run('ffmpeg', ['-y', '-f', 'lavfi', '-i', `smptebars=size=640x360:rate=30:duration=3,${square('red', 0)},${square('lime', 1)},${square('blue', 2)},format=yuv420p`, '-f', 'lavfi', '-i', 'sine=frequency=550:duration=3', '-c:v', 'libx264', '-crf', '12', '-c:a', 'aac', '-shortest', clip]);
   await engine.run('ffmpeg', ['-y', '-i', clip, '-vn', path.join(music, 'track.m4a')]);
-  for (const name of ['tail 1.mp4', 'tail 2.mp4']) await fs.copyFile(clip, path.join(tails, name));
-  await fs.appendFile(path.join(tails, 'tail 2.mp4'), Buffer.alloc(8)); // another size, so another file for the library
+  const addTails = async () => {
+    for (const name of ['tail 1.mp4', 'tail 2.mp4']) await fs.copyFile(clip, path.join(tails, name));
+    await fs.appendFile(path.join(tails, 'tail 2.mp4'), Buffer.alloc(8)); // another size, so another file for the library
+  };
   await fs.copyFile(clip, path.join(music, 'ignore-video.mp4'));
   const pending = { id: 'pending-fixture', status: 'running', createdAt: '2000-01-01', mode: 'unique', progress: 0.9, logs: [], outputs: [{ name: '001_old.mp4', verification: { status: 'pending' } }] };
   await fs.mkdir(path.join(data, 'results', pending.id), { recursive: true });
@@ -43,6 +45,7 @@ const GRID = [36, 64];
   const options = { args: ['--autoplay-policy=no-user-gesture-required'] };
   const browser = await chromium.launch(options).catch(() => chromium.launch({ ...options, channel: 'chrome' }));
   const external = [], errors = [];
+  let page;
   try {
     for (let i = 0; i < 100 && !await fetch(base + '/api/health').then(r => r.ok, () => false); i++) await new Promise(r => setTimeout(r, 100));
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
@@ -51,7 +54,7 @@ const GRID = [36, 64];
       if (url.origin !== base && !/^(data|blob):/.test(url.protocol)) { external.push(url.origin); return route.abort(); }
       return route.continue();
     });
-    const page = await context.newPage();
+    page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error' && /Content Security Policy|Refused to/i.test(message.text())) errors.push(message.text()); });
     const text = selector => page.textContent(selector), count = selector => page.locator(selector).count();
@@ -73,6 +76,16 @@ const GRID = [36, 64];
     /* ---------- An empty window ---------- */
     assert.equal(await page.isVisible('#cm-preview-empty'), true);
     assert.equal(await page.isDisabled('#cm-run'), true);
+    // A fresh install has no tails yet: they are off and do not block an export. With the first ones they are on again.
+    assert.equal(await page.isChecked('#cm-tailmix'), false, 'tails rest while there are none');
+    await page.evaluate(() => document.getElementById('cm-tailmix').click());
+    assert.equal(await page.isVisible('#cm-library'), true, 'the switch leads to the library');
+    assert.equal(await page.isChecked('#cm-tailmix'), false);
+    await addTails();
+    await page.click('#cm-library-refresh');
+    await until(() => page.isChecked('#cm-tailmix'), 'tails are on once the library has them');
+    assert.equal(await count('#cm-tails-list input:checked'), 2, 'all tails of the new library are chosen');
+    await page.click('.rail-btn[data-app-view="edit"]');
     assert.equal(await count('#cm-tails-list [data-track-id]'), 2);
     assert.equal(await count('#cm-music-list [data-track-id]'), 1, 'a video in the music folder is not music');
     assert.deepEqual(await page.$$eval('#cm-formats input:checked', inputs => inputs.map(input => input.dataset.format)), ['9:16', '1:1']);
@@ -133,6 +146,15 @@ const GRID = [36, 64];
       assert.ok(difference < 8, `the viewer and the file differ by ${difference.toFixed(1)} levels at ${at} s`);
     }
 
+    /* ---------- The same job once more: the texts and the montage are kept with it ---------- */
+    await page.click('.rail-btn[data-app-view=results]');
+    await page.click('#cm-retry-job');
+    const again = await (async () => { for (let i = 0; i < 300; i++) { const found = (await catalog()).jobs.find(item => item.mode === 'clean' && item.id !== job.id); if (found?.status === 'completed') return found; assert.notEqual(found?.status, 'failed', found?.error); await page.waitForTimeout(200); } assert.fail('the repeated job is not done'); })();
+    const picture = async (folder, name) => { const raw = path.join(temp, 'repeat.rgb'); await engine.run('ffmpeg', ['-y', '-ss', '1.2', '-i', path.join(folder, name), '-frames:v', '1', '-vf', `scale=${GRID.join(':')}:flags=area`, '-pix_fmt', 'rgba', '-f', 'rawvideo', raw]); return fs.readFile(raw); };
+    const [first, second] = [await picture(job.outputDir, output.name), await picture(again.outputDir, again.outputs.find(item => item.target === '9:16').name)];
+    assert.ok(first.reduce((sum, v, i) => sum + Math.abs(v - second[i]), 0) / first.length < 1, 'a repeated job gives the same picture');
+    await page.click('.rail-btn[data-app-view=edit]');
+
     /* ---------- «Варианты»: tags and the report about the changes ---------- */
     await page.click('button[data-cm-mode=unique]');
     await page.click('#cm-advanced-open'); await page.click('[data-adv-tab=cm-meta-page]'); await page.click('#cm-meta-generate');
@@ -164,6 +186,12 @@ const GRID = [36, 64];
       }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
+    // Own presets: saved from the File menu, applied from the panel.
+    await page.click('button[data-cm-mode=clean]');
+    await page.evaluate(() => window.CreoShell.savePreset());
+    await page.fill('#cm-preset-name', 'Для ленты'); await page.keyboard.press('Enter');
+    await page.click('[data-resolution="720"]'); await page.click('#cm-preset-apply');
+    assert.equal(await page.getAttribute('[data-resolution="1080"]', 'aria-checked'), 'true', 'a preset brings its settings back');
     await page.click('#theme-toggle'); await page.click('button[data-cm-mode=clean]'); await page.waitForTimeout(500);
     await shot('light');
     await page.reload();
@@ -171,8 +199,8 @@ const GRID = [36, 64];
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
     assert.deepEqual(external, [], 'nothing leaves the computer');
     assert.deepEqual(errors, []);
-    console.log('PASS safety, montage with undo, viewer = finished file, variants with tags and report, library, layout, restart');
-  } catch (error) { error.message += log ? '\n--- server ---\n' + log.slice(-1500) : ''; throw error; } finally {
+    console.log('PASS first start, safety, montage with undo, viewer = finished file, repeated job, variants with tags and report, library, layout, presets, restart');
+  } catch (error) { if (shots) await page?.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {}); error.message += log ? '\n--- server ---\n' + log.slice(-1500) : ''; throw error; } finally {
     await browser.close();
     child.kill();
     await new Promise(resolve => setTimeout(resolve, 300));

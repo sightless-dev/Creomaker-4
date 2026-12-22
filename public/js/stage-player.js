@@ -120,10 +120,12 @@
       const at = T.itemAt(this.plan, clamp(t, 0, this.plan.total));
       this.time = clamp(t, 0, this.plan.total);
       if (!at) return;
-      const { item, source, i } = at, slot = this.slotFor(this.mediaOf(item), null), previous = this.current;
+      const { item, source, i } = at, slot = this.slotFor(this.mediaOf(item), null);
       this.index = i; this.next = null;
-      if (previous && previous !== slot) previous.video.pause();
+      // Also the element that was already running in silence for the next join.
+      for (const other of this.slots) if (other !== slot) other.video.pause();
       this.current = slot;
+      this.watch(slot);
       // A millisecond inside the frame: a time exactly on its border may show the previous one.
       slot.wanted = Math.min(Math.max(0, (slot.video.duration || Infinity) - .02), source + .001);
       slot.video.playbackRate = item.speed;
@@ -161,14 +163,16 @@
       this.applySound();
       slot.video.play().catch(error => { if (error.name !== 'AbortError' && slot === this.current && this.playing) this.pause(); });
     }
-    /** Draws exactly when the element shows a new frame instead of on every screen refresh. */
+    /** Draws exactly when the element shows a new frame. After a seek too: «seeked» may come a moment before the new
+        picture, and drawing only then would now and then leave the old one on the screen. */
     watch(slot) {
       if (slot.watching || !slot.video.requestVideoFrameCallback) return;
       slot.watching = true;
       slot.video.requestVideoFrameCallback(() => {
         slot.watching = false;
-        if (slot === this.current) this.onFrame?.();
-        if (this.playing) this.watch(slot);
+        if (slot !== this.current) return;
+        this.onFrame?.();
+        this.watch(slot);
       });
     }
     tick() {

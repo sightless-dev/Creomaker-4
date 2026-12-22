@@ -12,3 +12,16 @@ node scripts/bench/ffmpeg-bench.cjs <ролик> <итог.json> 6.1=<ffmpeg 6.1
 ```
 electron scripts/bench/electron --clip=<ролик> --out=<итог.json>
 ```
+
+`export-bench.cjs` замеряет экспорт целиком: форматы, хвосты, музыка, пачка для TikTok. Папка приложения передаётся отдельно, поэтому
+одним скриптом сравниваются две версии:
+
+```
+node scripts/bench/export-bench.cjs <папка с src/> <ролик> <итог.json> <папка с ffmpeg и ffprobe>
+```
+
+`playback/` открывает само приложение с пустыми данными и считает кадры в секунду в просмотре: с микшером, без стекла, без теней.
+
+```
+electron scripts/bench/playback --ffmpeg=<папка с ffmpeg и ffprobe> --out=<итог.json>
+```

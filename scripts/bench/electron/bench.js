@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { ipcRenderer } = require('electron');
-const MB = require(path.join(__dirname, 'mediabunny.min.cjs')) // npm i mediabunny, copy dist/bundles/mediabunny.min.cjs here;
+const MB = require(path.join(__dirname, 'mediabunny.min.cjs')); // npm i mediabunny, copy dist/bundles/mediabunny.min.cjs here
 const query = new URLSearchParams(location.search);
 const clip = query.get('clip'), limit = Number(query.get('seconds')) || Infinity;
 

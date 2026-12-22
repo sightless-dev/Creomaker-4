@@ -205,6 +205,7 @@ function buildMenu() {
       submenu: [
         { label: 'Добавить файлы…', ...keys('CmdOrCtrl+O'), click: page('window.CreoShell?.addFiles()') },
         { label: 'Создать видео', ...keys('CmdOrCtrl+Enter'), click: page('window.CreoShell?.run()') },
+        { label: 'Сохранить настройки как пресет…', click: page('window.CreoShell?.savePreset?.()') },
         { type: 'separator' },
         { label: 'Папка вывода креативов…', click: clickChangeDir },
         { label: 'Открыть папку вывода', click: clickOpenDir },

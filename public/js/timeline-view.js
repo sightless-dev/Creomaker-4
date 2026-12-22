@@ -48,7 +48,12 @@
         if (strip.failed || this.items.get(strip.id) !== strip) continue;
         try {
           if (open !== strip.id) { open = strip.id; await wait('loadeddata', () => { video.src = this.url(strip.id); video.load(); }); }
-          if (Math.abs(video.currentTime - time) > .01) await wait('seeked', () => { video.currentTime = Math.min(time, Math.max(0, video.duration - .05)); });
+          if (Math.abs(video.currentTime - time) > .01) {
+            // «seeked» may come a moment before the new picture; a tile must not repeat the previous one.
+            const picture = new Promise(resolve => { if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(resolve); else resolve(); });
+            await wait('seeked', () => { video.currentTime = Math.min(time, Math.max(0, video.duration - .05)); });
+            await Promise.race([picture, new Promise(resolve => setTimeout(resolve, 150))]);
+          }
           const height = Math.round(CLIP_H * Math.min(2, window.devicePixelRatio || 1)), aspect = video.videoWidth / video.videoHeight || 1;
           const tile = document.createElement('canvas');
           tile.height = height; tile.width = Math.max(8, Math.round(height * aspect));

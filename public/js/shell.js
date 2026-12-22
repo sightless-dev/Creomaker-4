@@ -64,6 +64,7 @@
       addFiles() { if (modalOpen()) return; showView('edit'); $('cm-add-inputs')?.click(); },
       run() { if (modalOpen()) return; showView('edit'); visibleButton('cm-run', 'cm-queue')?.click(); },
       playMix() { if (!modalOpen()) window.CreoMaker?.playMix(); },
+      savePreset() { if (modalOpen()) return; showView('edit'); window.CreoMaker?.savePreset(); },
       montage(name) { if (modalOpen()) return; showView('edit'); window.CreoMaker?.montage(name); },
       addPaths(paths) { showView('edit'); window.CreoMaker?.addPaths(paths); },
       // In a text field the same menu items undo typing.
