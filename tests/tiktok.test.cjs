@@ -8,14 +8,30 @@ const root=path.resolve(__dirname,'..');
 
 test('TikTok settings: bitrate in kbit/s, frame size choice, old settings stay valid',()=>{
  const s=config({mode:'tiktok'});
- assert.equal(s.mode,'tiktok');assert.equal(s.tiktokBitrate,12000);assert.equal(s.tiktokSize,'source');
+ assert.equal(s.mode,'tiktok');assert.equal(s.tiktokBitrate,2500,'the default is TikTok\'s minimum');assert.equal(s.tiktokSize,'source');
  assert.equal(config({mode:'tiktok',tiktokBitrate:9500.4,tiktokSize:'1080'}).tiktokBitrate,9500);
  for(const raw of [{tiktokBitrate:2000},{tiktokBitrate:31000},{tiktokBitrate:'fast'},{tiktokSize:'720'}])assert.throws(()=>config({mode:'tiktok',...raw}));
- assert.equal(config({mode:'clean'}).tiktokBitrate,12000,'saved settings without the new keys get the defaults');
+ assert.equal(config({mode:'clean'}).tiktokBitrate,2500,'saved settings without the new keys get the defaults');
  // A user preset may keep the TikTok mode and bitrate.
  const preset=P.createPreset([],{name:'TT 10',settings:{...s,tiktokBitrate:10000}});
  assert.equal(preset.settings.mode,'tiktok');assert.equal(preset.settings.tiktokBitrate,10000);assert.equal(preset.settings.tiktokSize,'source');
  assert.throws(()=>P.normalizePreset({...preset,settings:{...preset.settings,tiktokSize:'4k'}}));
+});
+
+test('TikTok bitrate: only TikTok presets and jobs bring one back, the panel starts at the default',async()=>{
+ // Every workspace carries a TikTok bitrate, so a «Подготовка» preset from 1.3.0 also holds the old default of 12 Mbit/s.
+ const old={id:'p1',name:'Старый',settings:{...config({mode:'clean'}),mode:'clean',tiktokBitrate:12000,tiktokSize:'source',metadataTags:undefined}};
+ const {presets:[clean]}=P.normalizePresets([old]),now={...config({mode:'tiktok'}),tiktokBitrate:3000};
+ assert.equal('tiktokBitrate' in clean.settings||'tiktokSize' in clean.settings,false);
+ assert.deepEqual([P.applyPreset(now,clean).settings.mode,P.applyPreset(now,clean).settings.tiktokBitrate],['clean',3000]);
+ assert.equal('tiktokBitrate' in P.createPreset([],{name:'Новый',settings:config({mode:'unique'})}).settings,false);
+ const {presets:[tiktok]}=P.normalizePresets([{...old,settings:{...old.settings,mode:'tiktok'}}]);
+ assert.equal(P.applyPreset(now,tiktok).settings.tiktokBitrate,12000,'a TikTok preset keeps its bitrate');
+ assert.deepEqual(P.ownSettings({mode:'tiktok',tiktokBitrate:8000,crf:20}),{mode:'tiktok',tiktokBitrate:8000,crf:20});
+ assert.deepEqual(P.ownSettings({mode:'clean',tiktokBitrate:8000,tiktokSize:'1080',crf:20}),{mode:'clean',crf:20});
+ const page=await fs.readFile(path.join(root,'public','index.html'),'utf8'),field=/<input id="cm-tiktok-bitrate"[^>]*>/.exec(page)[0],at=k=>Number(new RegExp(' '+k+'="([^"]+)"').exec(field)[1])*1000;
+ assert.deepEqual([...page.matchAll(/data-tiktok-bitrate="(\d+)"/g)].map(m=>Number(m[1])),P.tiktok.quickBitrates);
+ assert.deepEqual([at('value'),at('min'),at('max')],[P.tiktok.bitrate,P.tiktok.minBitrate,P.tiktok.maxBitrate]);
 });
 
 test('TikTok frame keeps the aspect ratio: shrinks above 1080p, 1080p option scales the short side to 1080',()=>{
@@ -67,6 +83,10 @@ test('TikTok encoder arguments: fastest preset and a one-second VBV buffer on ev
  assert.equal(x264(6),'vbv-init=0.5:threads=6');assert.equal(x264(0),'vbv-init=0.5');
  assert.ok(engine.tiktokCodec('h264_nvenc',8000).join(' ').includes('-preset p1 -rc cbr'));
  assert.ok(engine.tiktokCodec('h264_amf',8000).join(' ').includes('-quality speed -rc cbr'));
+ // At TikTok's minimum x264 pads up to the bitrate, graphics cards aim a little higher.
+ const low=encoder=>engine.tiktokCodec(encoder,2500,6).join(' ');
+ assert.ok(low('libx264').includes('-b:v 2500k -maxrate 2500k -bufsize 2500k -x264-params vbv-init=1:filler=1:threads=6'),low('libx264'));
+ for(const encoder of ['h264_nvenc','h264_amf','h264_qsv','h264_videotoolbox'])assert.ok(low(encoder).includes('-b:v 2650k -maxrate 2650k -bufsize 2650k'),low(encoder));
 });
 
 async function fixtures(dir,engine){
@@ -139,6 +159,34 @@ test('TikTok encoder fallback: a failing GPU moves the batch to the CPU, a faili
   await assert.rejects(engine.process(request,resolve,path.join(dir,'b')),/1 из 3: «clip1\.mp4» \(bad input\)/);
   assert.deepEqual(calls.sort(),['h264_nvenc','h264_nvenc','h264_nvenc','libx264'],'the broken file tried both encoders, the batch stayed on the GPU');
   assert.deepEqual((await fs.readdir(path.join(dir,'b'))).sort(),['001_clip0_tiktok.mp4','003_clip2_tiktok.mp4']);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
+
+test('Actual FFmpeg: a TikTok file never ends up below TikTok\'s minimum',{timeout:120000},async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'creo-tiktok-min-'));
+ try{
+  const engine=new Engine(root);engine.cores=12;engine.hardwarePromise=Promise.resolve({available:[],preferred:'libx264'});
+  const make=(name,source)=>engine.run('ffmpeg',['-y','-f','lavfi','-i',source,'-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',path.join(dir,name)]);
+  await Promise.all([make('moving.mp4','testsrc2=size=1080x1920:rate=30:duration=3'),make('still.mp4','color=c=navy:s=720x1280:r=30:d=3')]);
+  const inputs=['moving','still'].map(id=>({id,name:id+'.mp4',path:path.join(dir,id+'.mp4')})),resolve=id=>inputs.find(m=>m.id===id);
+  const run=async(name,settings={})=>{const updates=[],out=path.join(dir,name),outputs=await engine.process({settings:{mode:'tiktok',...settings},inputs:['moving','still']},resolve,out,{onUpdate:u=>updates.push(u.label)});
+   return {kbps:await Promise.all(outputs.map(async o=>Number((await streams(engine,path.join(out,o.name))).streams[0].bit_rate)/1000)),again:[...new Set(updates.filter(l=>/меньше минимума/.test(l)))]};};
+  // The default. A second of extra bits at most, that is a third of a 3-second clip.
+  const usual=await run('default');
+  assert.ok(usual.kbps.every(k=>k>=2500&&k<2500*4/3),usual.kbps.join());assert.deepEqual(usual.again,[]);
+  // At a higher bitrate a still picture has nothing to spend it on: it is made again and padded.
+  const high=await run('high',{tiktokBitrate:8000});
+  assert.ok(Math.abs(high.kbps[0]-8000)<8000*.04&&high.kbps[1]>=8000,high.kbps.join());
+  assert.equal(high.again.length,1);assert.match(high.again[0],/^Повтор «still\.mp4» · вышло 0,0\d+ Мбит\/с, меньше минимума TikTok · CPU \(x264 ultrafast\)$/);
+  // A graphics card that misses the minimum: that file is made again on the processor, the next one starts on the card.
+  engine.hardwarePromise=Promise.resolve({available:['h264_nvenc'],preferred:'h264_nvenc'});
+  const calls=[],real=engine.runAccelerated.bind(engine);
+  engine.runAccelerated=(args,...rest)=>{const at=args.indexOf('-c:v')+1,part=path.basename(args.at(-1));calls.push(part+':'+args[at]);
+   if(args[at]==='libx264')return real(args,...rest);
+   const kbps=(part==='tiktok-0.mp4'?1500:4000)+'k';return real([...args.slice(0,at),'libx264','-preset','ultrafast','-b:v',kbps,'-maxrate',kbps,'-bufsize',kbps,...args.slice(args.indexOf('-pix_fmt'))],...rest);};
+  const card=await engine.process({settings:{mode:'tiktok'},inputs:['moving','moving','moving']},resolve,path.join(dir,'card'));
+  assert.deepEqual(calls.sort(),['tiktok-0.mp4:h264_nvenc','tiktok-0.mp4:libx264','tiktok-1.mp4:h264_nvenc','tiktok-2.mp4:h264_nvenc']);
+  assert.equal(card.length,3);assert.ok(card.every(o=>o.bitrate>=2500),card.map(o=>o.bitrate).join());
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
 

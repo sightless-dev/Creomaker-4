@@ -27,7 +27,7 @@
  const rank=s=>terminal.has(s)?2:s==='running'?1:0;
  /* Video layers stored as ordered id lists (tails at the end, intros at the start); audio layers carry a volume. */
  const idKinds=new Set(['tails','intros']);
- const blankWorkspace=()=>({settings:{...initial},selected:[],tails:[],intros:[],music:[],tailMusic:[],edits:{},userPresets:[],trash:[]});
+ const blankWorkspace=()=>({settings:{...initial},tiktokDefault:P.tiktok.bitrate,selected:[],tails:[],intros:[],music:[],tailMusic:[],edits:{},userPresets:[],trash:[]});
  const everything=kind=>shown(kind).map(m=>idKinds.has(kind)?m.id:{id:m.id,volume:8});
  /* Tails are on from the start, but a fresh install has none until the library is downloaded or a tail is added.
     Until then the switch rests, so the first video can be exported right away; it returns with the first tail. */
@@ -867,7 +867,7 @@
   $('cm-job-cancel').hidden=!active;$('cm-job-cancel').textContent=chosen.status==='queued'?'Убрать из очереди':'Остановить';}
  function events(){source?.close();source=new EventSource('/api/creo/events?token='+token);source.addEventListener('job',e=>jobEvent(JSON.parse(e.data)));source.addEventListener('assets-progress',e=>updateAssetsProgressUI(JSON.parse(e.data)));source.onerror=()=>status('Связь с обработчиком прервана, восстанавливаем. Если не поможет, перезапустите CreoMaker.',true);}
  async function reuseJob(){const r=await api('job-request?id='+encodeURIComponent(selectedJob));checkpoint('настройки задачи');const missing=[];
-  const settings={...r.settings};delete settings.encoder;delete settings.tailMode;delete settings.musicMode;workspace.settings=migrateQuality({...initial,...settings});
+  const {tiktokBitrate,tiktokSize}=workspace.settings,settings=P.ownSettings(r.settings);delete settings.encoder;delete settings.tailMode;delete settings.musicMode;workspace.settings=migrateQuality({...initial,tiktokBitrate,tiktokSize,...settings});
   const keep=(id,kind)=>{const ok=inUse(id)&&refs.get(id).kind===kind;if(!ok)missing.push(id);return ok;};
   await recall([...(r.inputs||[]),...(settings.mode==='tiktok'?[]:layerKinds.flatMap(kind=>(r[kind]||[]).map(idOf)))]);
   workspace.selected=(r.inputs||[]).filter(id=>keep(id,'inputs'));
@@ -886,8 +886,10 @@
    if(saved&&saved.settings){
      const s={...initial,...saved.settings};
      if(!s._speedVersion||s._speedVersion<2){s.noise=false;s._speedVersion=2;}
+     // A TikTok bitrate still at the default it was saved with follows the new one (up to 1.3.0 that was 12 Mbit/s), a chosen one stays.
+     if(s.tiktokBitrate===(saved.tiktokDefault||12000))s.tiktokBitrate=P.tiktok.bitrate;
      migrateQuality(s);
-     workspace={...blankWorkspace(),...saved,settings:s};
+     workspace={...blankWorkspace(),...saved,settings:s,tiktokDefault:P.tiktok.bitrate};
      // Up to 1.3.0 removed files were only hidden and came back all together.
      if(saved.hiddenInputs){const marked=new Set(saved.hiddenSelected),there=new Set(workspace.trash.map(t=>t.id));workspace.trash=[...workspace.trash,...saved.hiddenInputs.filter(id=>!there.has(id)).map(id=>({id,at:Date.now(),was:marked.has(id)}))];delete workspace.hiddenInputs;delete workspace.hiddenSelected;}
      tidy();

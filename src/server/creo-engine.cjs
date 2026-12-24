@@ -131,6 +131,7 @@ class Engine {
       audio: Boolean(audio), duration, image, videoIndex:video?.index, audioIndex:audio?.index,
       videoDuration: Number(video?.duration) || duration,
       frameRate: rate[1] && rate[0] ? rate[0] / rate[1] : null,
+      videoBitrate: Number(video?.bit_rate) || null, // bit/s
       colorSpace: video?.color_space, colorTransfer: video?.color_transfer, colorRange: video?.color_range, pixelFormat: video?.pix_fmt,
       tags: raw.format?.tags || {}
     };
@@ -263,14 +264,17 @@ class Engine {
   }
   /** TikTok: fixed bitrate at the encoder's fastest setting. The VBV buffer is one second long and x264 starts it
       half full, so the average lands within about 1 % of the chosen bitrate even for 3-second clips (with FFmpeg's
-      defaults a 3 s clip came out 12 % over the target, a 30 s clip 0,5 %). */
-  tiktokCodec(encoder,kbps,x264Threads=0){
-    const rate=['-b:v',kbps+'k','-maxrate',kbps+'k','-bufsize',kbps+'k'];
+      defaults a 3 s clip came out 12 % over the target, a 30 s clip 0,5 %).
+      That is too loose at TikTok's minimum: 2500 came out as 2280–2490 with x264 and as 2420–2530 on a Radeon. There
+      x264 is `filled`: it starts with a full buffer and pads what it does not need, so the file never ends up below
+      the bitrate (2500–2580). Graphics cards aim 6 % higher instead, the filler option of AMF alone changed nothing. */
+  tiktokCodec(encoder,kbps,x264Threads=0,filled=kbps<P.tiktok.minBitrate*1.2){
+    const goal=Math.round(filled&&encoder!=='libx264'?kbps*1.06:kbps)+'k',rate=['-b:v',goal,'-maxrate',goal,'-bufsize',goal];
     const video=encoder==='h264_nvenc'?['-c:v',encoder,'-preset','p1','-rc','cbr',...rate]
       :encoder==='h264_amf'?['-c:v',encoder,'-quality','speed','-rc','cbr',...rate]
       :encoder==='h264_qsv'?['-c:v',encoder,'-preset','veryfast',...rate]
       :encoder==='h264_videotoolbox'?['-c:v',encoder,...rate]
-      :['-c:v','libx264','-preset','ultrafast',...rate,'-x264-params','vbv-init=0.5'+(x264Threads?':threads='+x264Threads:'')];
+      :['-c:v','libx264','-preset','ultrafast',...rate,'-x264-params',(filled?'vbv-init=1:filler=1':'vbv-init=0.5')+(x264Threads?':threads='+x264Threads:'')];
     return [...video,'-pix_fmt','yuv420p','-c:a','aac','-b:a',P.tiktok.audioBitrate+'k'];
   }
   /** TikTok mode: every video is re-encoded once, without edits, layers or verification, at the chosen bitrate.
@@ -299,14 +303,15 @@ class Engine {
       if(!probe.width||probe.image||!Number.isInteger(probe.videoIndex))throw Error('нет видеодорожки');
       const dw=probe.displayWidth||probe.width,dh=probe.displayHeight||probe.height,[w,h]=P.tiktokFrame(dw,dh,s.tiktokSize);
       const vf=[];if(w!==(probe.frameWidth||dw)||h!==(probe.frameHeight||dh))vf.push('scale='+w+':'+h,'setsar=1');if(probe.frameRate>P.tiktok.maxFps+.5)vf.push('fps='+P.tiktok.maxFps);
+      const encode=(encoder,filled)=>this.runAccelerated(['-y','-i',input.path,'-map','0:'+probe.videoIndex,...(probe.audio?['-map','0:'+probe.audioIndex]:[]),...(vf.length?['-vf',vf.join(',')]:[]),
+        ...this.tiktokCodec(encoder,s.tiktokBitrate,x264Threads,filled),...this.metadata(s),'-movflags','+faststart+use_metadata_tags',part],
+        {signal,threads,duration:probe.duration,progress:v=>{active.set(index,v);update();}},()=>{},{filtered:vf.length>0||Boolean(probe.rotation)});
       // A failed encode is retried on the next encoder. The batch switches over only when that retry works,
       // so a broken source file does not move the remaining files from the GPU to the CPU.
       for(let attempt=encoderIndex;;attempt++){
         const encoder=encoders[attempt];
-        const args=['-y','-i',input.path,'-map','0:'+probe.videoIndex,...(probe.audio?['-map','0:'+probe.audioIndex]:[]),...(vf.length?['-vf',vf.join(',')]:[]),
-          ...this.tiktokCodec(encoder,s.tiktokBitrate,x264Threads),...this.metadata(s),'-movflags','+faststart+use_metadata_tags',part];
         try{
-          await this.runAccelerated(args,{signal,threads,duration:probe.duration,progress:v=>{active.set(index,v);update();}},()=>{},{filtered:vf.length>0||Boolean(probe.rotation)});
+          await encode(encoder);
           if(attempt>encoderIndex){encoderIndex=attempt;update('Кодировщик '+encName(encoders[attempt-1])+' недоступен · дальше '+encName(encoder));}
           break;
         }catch(error){
@@ -314,8 +319,14 @@ class Engine {
           update('Повтор «'+input.name+'» · '+encName(encoders[attempt+1]));
         }
       }
+      // A still picture needs fewer bits than TikTok asks for, and other graphics cards may miss the bitrate by more.
+      let finalProbe=await this.probe(part,signal);
+      if(finalProbe.videoBitrate&&finalProbe.videoBitrate<P.tiktok.minBitrate*1000){
+        update('Повтор «'+input.name+'» · вышло '+(finalProbe.videoBitrate/1e6).toLocaleString('ru-RU')+' Мбит/с, меньше минимума TikTok · '+encName('libx264'));
+        await encode('libx264',true);finalProbe=await this.probe(part,signal);
+      }
       await move(part,output);
-      const finalProbe=await this.probe(output,signal),size=(await fs.stat(output)).size;
+      const size=(await fs.stat(output)).size;
       return {name,input:input.id,target:'tiktok',size,duration:finalProbe.duration,width:finalProbe.width,height:finalProbe.height,bitrate:finalProbe.duration>0?Math.round(size*8/finalProbe.duration/1000):null};
     };
     const worker=async()=>{
