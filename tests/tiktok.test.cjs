@@ -71,11 +71,11 @@ test('TikTok parallel files and x264 threads per file follow the CPU, at most 6 
  assert.equal(tiktokWorkers({cores:12,files:1}).parallel,1);
 });
 
-test('TikTok encoder arguments: fastest preset and a one-second VBV buffer on every encoder',()=>{
+test('TikTok encoder arguments: fastest preset and a one-second VBV buffer, VideoToolbox gets a higher limit',()=>{
  const engine=new Engine(root);
  for(const encoder of ['libx264','h264_nvenc','h264_amf','h264_qsv','h264_videotoolbox']){
-  const args=engine.tiktokCodec(encoder,12000),at=k=>args[args.indexOf(k)+1];
-  assert.equal(at('-c:v'),encoder);assert.equal(at('-b:v'),'12000k');assert.equal(at('-maxrate'),'12000k');assert.equal(at('-bufsize'),'12000k');
+  const args=engine.tiktokCodec(encoder,12000),at=k=>args[args.indexOf(k)+1],limit=encoder==='h264_videotoolbox'?'18000k':'12000k';
+  assert.equal(at('-c:v'),encoder);assert.equal(at('-b:v'),'12000k');assert.equal(at('-maxrate'),limit);assert.equal(at('-bufsize'),limit);
   assert.equal(at('-c:a'),'aac');assert.equal(at('-b:a'),'192k');assert.equal(at('-pix_fmt'),'yuv420p');
  }
  assert.equal(engine.tiktokCodec('libx264',8000)[engine.tiktokCodec('libx264',8000).indexOf('-preset')+1],'ultrafast');
@@ -86,7 +86,8 @@ test('TikTok encoder arguments: fastest preset and a one-second VBV buffer on ev
  // At TikTok's minimum x264 pads up to the bitrate, graphics cards aim a little higher.
  const low=encoder=>engine.tiktokCodec(encoder,2500,6).join(' ');
  assert.ok(low('libx264').includes('-b:v 2500k -maxrate 2500k -bufsize 2500k -x264-params vbv-init=1:filler=1:threads=6'),low('libx264'));
- for(const encoder of ['h264_nvenc','h264_amf','h264_qsv','h264_videotoolbox'])assert.ok(low(encoder).includes('-b:v 2650k -maxrate 2650k -bufsize 2650k'),low(encoder));
+ for(const encoder of ['h264_nvenc','h264_amf','h264_qsv'])assert.ok(low(encoder).includes('-b:v 2650k -maxrate 2650k -bufsize 2650k'),low(encoder));
+ assert.ok(low('h264_videotoolbox').includes('-b:v 2650k -maxrate 3975k -bufsize 3975k'),low('h264_videotoolbox'));
 });
 
 async function fixtures(dir,engine){

@@ -267,14 +267,16 @@ class Engine {
       defaults a 3 s clip came out 12 % over the target, a 30 s clip 0,5 %).
       That is too loose at TikTok's minimum: 2500 came out as 2280–2490 with x264 and as 2420–2530 on a Radeon. There
       x264 is `filled`: it starts with a full buffer and pads what it does not need, so the file never ends up below
-      the bitrate (2500–2580). Graphics cards aim 6 % higher instead, the filler option of AMF alone changed nothing. */
+      the bitrate (2500–2580). Graphics cards aim 6 % higher instead, the filler option of AMF alone changed nothing.
+      VideoToolbox stays 20–30 % below a limit that equals the bitrate (8400 instead of 12000). With a limit half as
+      high again it lands within 2 % of any bitrate the picture needs, and at the minimum even a still picture does. */
   tiktokCodec(encoder,kbps,x264Threads=0,filled=kbps<P.tiktok.minBitrate*1.2){
-    const goal=Math.round(filled&&encoder!=='libx264'?kbps*1.06:kbps)+'k',rate=['-b:v',goal,'-maxrate',goal,'-bufsize',goal];
-    const video=encoder==='h264_nvenc'?['-c:v',encoder,'-preset','p1','-rc','cbr',...rate]
-      :encoder==='h264_amf'?['-c:v',encoder,'-quality','speed','-rc','cbr',...rate]
-      :encoder==='h264_qsv'?['-c:v',encoder,'-preset','veryfast',...rate]
-      :encoder==='h264_videotoolbox'?['-c:v',encoder,...rate]
-      :['-c:v','libx264','-preset','ultrafast',...rate,'-x264-params',(filled?'vbv-init=1:filler=1':'vbv-init=0.5')+(x264Threads?':threads='+x264Threads:'')];
+    const goal=Math.round(filled&&encoder!=='libx264'?kbps*1.06:kbps),rate=(limit=goal)=>['-b:v',goal+'k','-maxrate',limit+'k','-bufsize',limit+'k'];
+    const video=encoder==='h264_nvenc'?['-c:v',encoder,'-preset','p1','-rc','cbr',...rate()]
+      :encoder==='h264_amf'?['-c:v',encoder,'-quality','speed','-rc','cbr',...rate()]
+      :encoder==='h264_qsv'?['-c:v',encoder,'-preset','veryfast',...rate()]
+      :encoder==='h264_videotoolbox'?['-c:v',encoder,...rate(Math.round(goal*1.5))]
+      :['-c:v','libx264','-preset','ultrafast',...rate(),'-x264-params',(filled?'vbv-init=1:filler=1':'vbv-init=0.5')+(x264Threads?':threads='+x264Threads:'')];
     return [...video,'-pix_fmt','yuv420p','-c:a','aac','-b:a',P.tiktok.audioBitrate+'k'];
   }
   /** TikTok mode: every video is re-encoded once, without edits, layers or verification, at the chosen bitrate.
