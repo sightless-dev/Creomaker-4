@@ -36,36 +36,23 @@ jobs:
           const raw = ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '16', '-pix_fmt', 'yuv420p'], clips = {};
           const clip = (name, args) => { const out = path.join(work, name + '.mp4'), r = run(ff, ['-v', 'error', '-y', ...args, ...raw, out]); if (r.code) say('CLIP FAILED ' + name + ' ' + r.err.slice(-300)); clips[name] = out; };
           const zoom = (size, frames) => `mandelbrot=size=${size}:rate=30:maxiter=80:start_scale=0.3:end_scale=0.001:end_pts=${frames}`, still = 'mandelbrot=size=1080x1920:rate=30:maxiter=80:start_scale=0.3:end_scale=0.3';
-          clip('zoom30', ['-f', 'lavfi', '-i', zoom('1080x1920', 900), '-t', '30']);
-          for (const s of [3, 5, 15]) { clips['zoom' + s] = path.join(work, 'zoom' + s + '.mp4'); run(ff, ['-v', 'error', '-y', '-i', clips.zoom30, '-t', String(s), ...raw, clips['zoom' + s]]); }
+          clip('zoom15', ['-f', 'lavfi', '-i', zoom('1080x1920', 900), '-t', '15']);
+          for (const s of [3, 5]) { clips['zoom' + s] = path.join(work, 'zoom' + s + '.mp4'); run(ff, ['-v', 'error', '-y', '-i', clips.zoom15, '-t', String(s), ...raw, clips['zoom' + s]]); }
           clip('talk15', ['-f', 'lavfi', '-i', still, '-f', 'lavfi', '-i', zoom('360x640', 450), '-filter_complex', 'overlay=360:640', '-t', '15']);
           clip('pattern5', ['-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30:duration=5']);
           clip('scaled5', ['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=5,scale=1440:1080']);
           clip('still15', ['-f', 'lavfi', '-i', still, '-t', '15']);
           const rate = (b, max) => ['-b:v', b + 'k', ...(max ? ['-maxrate', max + 'k', '-bufsize', max + 'k'] : [])], vt = (...args) => ['-c:v', 'h264_videotoolbox', ...args];
-          const variants = {
-            'x264 2500 filled': ['-c:v', 'libx264', '-preset', 'ultrafast', ...rate(2500, 2500), '-x264-params', 'vbv-init=1:filler=1:threads=6'],
-            ...(!only && {
-              'vt 2650 max 2650 (now)': vt(...rate(2650, 2650)),
-              'vt 2650 max 3975': vt(...rate(2650, 3975)),
-              'vt 2650 max 5300': vt(...rate(2650, 5300)),
-              'vt 2650 average only': vt(...rate(2650)),
-              'vt 2650 constant': vt(...rate(2650), '-constant_bit_rate', '1'),
-              'vt 12000 max 12000 (now)': vt(...rate(12000, 12000)),
-              'vt 12000 average only': vt(...rate(12000)),
-              'vt 12000 constant': vt(...rate(12000), '-constant_bit_rate', '1')
-            })
-          };
+          const variants = Object.fromEntries((only ? [] : [2650, 8000, 12000, 15000, 30000]).map(k => [`vt ${k} max ${k * 1.5}`, vt(...rate(k, k * 1.5))]));
           for (const [name, args] of Object.entries(variants)) {
-            const kbps = {}, ssim = {}; let seconds = 0, error = '';
+            const kbps = {}; let seconds = 0, error = '';
             for (const [key, source] of Object.entries(clips)) {
               const out = path.join(work, 'out.mp4'), from = performance.now(), r = run(ff, ['-v', 'error', '-y', '-i', source, '-an', ...args, '-pix_fmt', 'yuv420p', out]);
               if (r.code) { error = r.err.trim().slice(-400); break; }
-              if (key === 'zoom30') seconds = +((performance.now() - from) / 1000).toFixed(1);
+              if (key === 'zoom15') seconds = +((performance.now() - from) / 1000).toFixed(1);
               kbps[key] = Math.round(Number(run(fp, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=bit_rate', '-of', 'csv=p=0', out]).out) / 1000);
-              if (key === 'zoom5' || key === 'talk15') { const m = /SSIM Y:([\d.]+)/.exec(run(ff, ['-hide_banner', '-i', out, '-i', source, '-lavfi', '[0:v]setpts=PTS-STARTPTS[a];[1:v]setpts=PTS-STARTPTS[b];[a][b]ssim', '-f', 'null', '-']).err); ssim[key] = m ? +m[1] : null; }
             }
-            say(JSON.stringify({ name, kbps, ssim, seconds30s: seconds, ...(error && { error }) }));
+            say(JSON.stringify({ name, kbps, seconds15s: seconds, ...(error && { error }) }));
           }
           SCRIPT
           sw_vers; desktop/bundle/bin/ffmpeg -hide_banner -version | head -1
