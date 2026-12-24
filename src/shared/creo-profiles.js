@@ -25,10 +25,11 @@
   hevc:{label:'H.265 · x265',detail:'Файл примерно на треть меньше при том же качестве: x265 CRF 21, slow',encoder:'libx265',source:'HandBrake «H.265 MKV 720p30», 8 бит для совместимости',args:['-c:v','libx265','-crf','21','-preset','slow','-x265-params',x265Params+':log-level=error','-tag:v','hvc1']}
  };
  /* ---------- TikTok: one fast re-encode per video at a fixed bitrate ----------
-    TikTok publishes no upload bitrate; editors' guides recommend 1080×1920 H.264 at about 8–15 Mbit/s with AAC sound,
-    and TikTok Ads ask for at least 2.5 Mbit/s. The frame keeps its aspect ratio: 'source' only shrinks frames
-    larger than 1080p (short side), '1080' brings the short side to exactly 1080 px. Frame rates above 60 are capped at 60. */
- const tiktok={bitrate:12000,minBitrate:2500,maxBitrate:30000,quickBitrates:[8000,10000,12000,15000],audioBitrate:192,shortSide:1080,longSide:1920,maxFps:60,sizes:{source:'Как в исходнике, до 1080p',1080:'1080p'}};
+    The default is TikTok's minimum for any ad: reservation ads need at least 2,500 kbit/s, auction ads 516
+    (ads.tiktok.com, video ad specifications). Editors' guides recommend 8–15 Mbit/s for 1080×1920, hence the other
+    buttons. The frame keeps its aspect ratio: 'source' only shrinks frames larger than 1080p (short side), '1080'
+    brings the short side to exactly 1080 px. Frame rates above 60 are capped at 60. */
+ const tiktok={bitrate:2500,minBitrate:2500,maxBitrate:30000,quickBitrates:[2500,8000,10000,12000,15000],audioBitrate:192,shortSide:1080,longSide:1920,maxFps:60,sizes:{source:'Как в исходнике, до 1080p',1080:'1080p'}};
  /** Output frame of a TikTok encode for a source of w×h display pixels (even numbers, aspect ratio kept). */
  function tiktokFrame(w,h,size='source'){
   w=Number(w)||0;h=Number(h)||0;if(!(w>0&&h>0))return [0,0];
@@ -122,11 +123,14 @@
  const enums={mode:['clean','unique','tiktok'],tiktokSize:Object.keys(tiktok.sizes),compression:Object.keys(compression),acceleration:['auto','cpu','amd','nvidia','intel','apple'],scale:['crop','letterbox','blur','stretch'],resolution:[720,1080,2160],preset:['ultrafast','superfast','veryfast','faster','fast','medium','slow'],tone:Object.keys(tones)};
  const bools=new Set(['metadata','noise','quality','bitrateEnabled','tailmix','intro','musicMix','musicNormalize','tailNoMusic','flip','verifyResults','signalChange']),texts={country:2,nameTag:32};
  const idRe=/^[a-zA-Z0-9_-]{1,100}$/;
- function presetSettings(s){const out={};for(const k of settingKeys)if(s&&Object.hasOwn(s,k))out[k]=k==='formats'?[...s[k]]:s[k];return out;}
+ /** Settings of a preset or a job without the TikTok bitrate and frame size, unless it is a TikTok one. Anything else would
+     quietly bring back the bitrate of the day it was saved, up to 1.3.0 the old default of 12 Mbit/s. */
+ function ownSettings(s){if(s?.mode==='tiktok')return {...s};const {tiktokBitrate,tiktokSize,...rest}=s||{};return rest;}
+ function presetSettings(s){const out={},own=ownSettings(s);for(const k of settingKeys)if(Object.hasOwn(own,k))out[k]=k==='formats'?[...own[k]]:own[k];return out;}
  function cleanName(name){const n=String(name??'').replace(/[\x00-\x1f]/g,'').replace(/\s+/g,' ').trim();if(!n)throw Error('Введите название пресета.');if(n.length>60)throw Error('Название пресета — до 60 символов.');return n;}
  function checkSettings(raw){
-  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Нет параметров пресета.');const s={};
-  for(const k of settingKeys){if(!Object.hasOwn(raw,k))continue;const v=raw[k];
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Нет параметров пресета.');const s={},own=ownSettings(raw);
+  for(const k of settingKeys){if(!Object.hasOwn(own,k))continue;const v=own[k];
    if(enums[k]){if(!enums[k].includes(v))throw Error('Неверное значение «'+k+'».');s[k]=v;}
    else if(bools.has(k)){if(typeof v!=='boolean')throw Error('Неверное значение «'+k+'».');s[k]=v;}
    else if(k in texts){if(typeof v!=='string'||v.length>texts[k])throw Error('Неверное значение «'+k+'».');s[k]=k==='nameTag'?safeTag(v):v;}
@@ -175,6 +179,6 @@
   };
  }
 
- return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,fileTypes,typesFor,accepts,byAdded,isImage,planBatch,trimEnd,copyEdit,settingKeys,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
+ return {defaults,fields,presets,tones,compression,tiktok,tiktokFrame,match,formats,safeBase,safeTag,outputName,fileTypes,typesFor,accepts,byAdded,isImage,planBatch,trimEnd,copyEdit,settingKeys,ownSettings,presetSettings,normalizePreset,normalizePresets,createPreset,renamePreset,updatePreset,deletePreset,applyPreset,matchUserPreset,createHistory};
 });
 

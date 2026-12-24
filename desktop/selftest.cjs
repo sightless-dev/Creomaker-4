@@ -285,7 +285,17 @@ async function run({ app, win, outDir, origin, tools, codeDir, log, logLines, st
       check('Export of a cut clip', exported && /^Готово/.test(await js("document.getElementById('cm-run-feedback').textContent")), await js("document.getElementById('cm-run-feedback').textContent + ' · ' + document.getElementById('cm-ffmpeg').textContent") + ' · ' + (Date.now() - exporting) + ' ms');
       await js("window.CreoShell.showView('results')");
       await shot('10-export');
-      await js("window.CreoShell.showView('edit')");
+
+      // TikTok at the default bitrate, with the encoder this machine has: the file must not end up below TikTok's minimum.
+      const setup = (mode, size) => js(`window.CreoShell.showView('edit'); document.querySelector('[data-tiktok-size="${size}"]').click(); document.querySelector('[data-cm-mode="${mode}"]').click()`);
+      await setup('tiktok', '1080');
+      await js("document.getElementById('cm-run').click()");
+      await waitFor("document.getElementById('cm-run-feedback').textContent.trim()", 120);
+      const data = path.join(app.getPath('userData'), 'data'), id = fs.readdirSync(path.join(data, 'jobs')).find(name => name.startsWith('TikTok_'));
+      const job = id ? JSON.parse(fs.readFileSync(path.join(data, 'jobs', id, 'job.json'), 'utf8')) : { outputs: [], logs: [] };
+      const kbps = job.outputs.map(o => Number(execFileSync(tools.ffprobe, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=bit_rate', '-of', 'csv=p=0', path.resolve(data, job.outputDir, o.name)], { encoding: 'utf8' })) / 1000);
+      check('TikTok export reaches the minimum bitrate', kbps.length === 1 && kbps[0] >= 2500, kbps.join(', ') + ' kbit/s · ' + job.logs.map(l => l.text).join(' | '));
+      await setup('clean', 'source');
 
       // 5d. The trash. Windows does not delete a file that a program has open: such a copy goes with the next deletion.
       const uploads = path.join(app.getPath('userData'), 'data', 'uploads'), row = name => `[...document.querySelectorAll('#cm-files .cm-file')].find(r => r.textContent.includes('${name}'))`;

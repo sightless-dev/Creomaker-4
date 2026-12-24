@@ -254,9 +254,26 @@ const GRID = [36, 64];
     await until(async () => await count('.tl-clip.is-main') === 2, 'the montage is still there after a restart');
     assert.deepEqual(await listed(), order, 'and the order of the list');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
+
+    /* ---------- TikTok: who still has the default bitrate of 1.3.0 gets the new one, a chosen one stays ---------- */
+    const bitrate = async () => [parseFloat((await page.inputValue('#cm-tiktok-bitrate')).replace(',', '.')), ...await page.$$eval('[data-tiktok-bitrate][aria-pressed=true]', list => list.map(item => item.textContent))];
+    const settled = () => until(async () => await text('#cm-saved') === 'Сохранено', 'the workspace is saved');
+    const restart = async () => { await page.reload(); await until(async () => await files() === 4, 'the app is open again'); };
+    await page.click('button[data-cm-mode=tiktok]');
+    assert.deepEqual(await bitrate(), [2.5, '2,5']);
+    await settled(); await shot('tiktok');
+    await page.evaluate(async () => { const store = window.CreoWorkspaceStore, { tiktokDefault, ...old } = await store.getSetting('creoWorkspace'); old.settings.tiktokBitrate = 12000; await store.setting('creoWorkspace', old); });
+    await restart(); assert.deepEqual(await bitrate(), [2.5, '2,5']);
+    await page.click('[data-tiktok-bitrate="12000"]'); await settled();
+    await restart(); assert.deepEqual(await bitrate(), [12, '12']);
+    // The settings of a «Подготовка» job bring no TikTok bitrate along.
+    await page.click('.rail-btn[data-app-view=results]'); await page.locator('#cm-jobs [data-job]', { hasText: 'Подготовка' }).first().click(); await page.click('#cm-reuse-job');
+    await until(async () => await page.getAttribute('button[data-cm-mode=clean]', 'aria-pressed') === 'true', 'the settings of the job are back');
+    assert.deepEqual(await bitrate(), [12, '12']);
+
     assert.deepEqual(external, [], 'nothing leaves the computer');
     assert.deepEqual(errors, []);
-    console.log('PASS first start, safety, montage with undo, viewer = finished file, repeated job, imports in a row, trash, variants with tags and report, library, layout, presets, dropped folder and song, restart');
+    console.log('PASS first start, safety, montage with undo, viewer = finished file, repeated job, imports in a row, trash, variants with tags and report, library, layout, presets, dropped folder and song, restart, TikTok bitrate');
   } catch (error) { if (shots) await page?.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {}); error.message += log ? '\n--- server ---\n' + log.slice(-1500) : ''; throw error; } finally {
     await browser.close();
     child.kill();
